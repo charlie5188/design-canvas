@@ -95,6 +95,7 @@ import { InspectPanel } from "./Inspect";
 import { type InspectRecord, useInspect } from "./inspect-edit";
 import { type DesignSystem, selectable, showProp, showStyle } from "./inspect-read";
 import { type FlowStep, FlowView } from "./FlowView";
+import { FullScreen } from "./FullScreen";
 import { opensNewTab, screenIndex, screensOf } from "./routes";
 import { useOnScreen, type ViewBox, type ViewInput, type ViewScreen } from "./on-screen";
 import { labels } from "./labels";
@@ -421,6 +422,8 @@ function CanvasBoard({
   const [flowId, setFlowId] = useState<string | null>(null);
   const openFlow = useCallback((item: CanvasItem) => setFlowId(item.id), []);
   const closeFlow = useCallback(() => setFlowId(null), []);
+  // Full screen (FullScreen.tsx): the item it shows, and the screen that item started at there.
+  const [full, setFull] = useState<{ id: string; screen?: string } | null>(null);
   // Items the saved layout already knows. Anything else is new and gets
   // placed in free space and revealed once it has a measured size.
   const known = useRef<Set<string> | null>(null);
@@ -2633,7 +2636,8 @@ function CanvasBoard({
     const onLeave = () => {
       pointer = null;
     };
-    const inPreview = (target: EventTarget | null) => target instanceof Element && target.closest(".canvas-preview") !== null;
+    // Full screen counts as a preview: a picture pasted there would land on the canvas out of sight.
+    const inPreview = (target: EventTarget | null) => target instanceof Element && target.closest(".canvas-preview, .canvas-full") !== null;
     const onPaste = (event: ClipboardEvent) => {
       const files = pictures(event.clipboardData);
       const active = document.activeElement;
@@ -3461,11 +3465,12 @@ function CanvasBoard({
         count: screensOf(flowItem).length,
         screen: screenOfItem(flowItem) ?? { index: 0, count: 1, path: flowItem.path ?? "" },
       },
+      full: full && nameOf(full.id) ? { id: full.id, name: nameOf(full.id)! } : undefined,
     };
   });
   viewMoved.current = reportView;
   // Anything else the description is made of; the view settling is told through writeLayout.
-  useEffect(reportView, [reportView, multi, selected, frontId, flowId, routes, shown, positions, sizes, notes, sections, marks]);
+  useEffect(reportView, [reportView, multi, selected, frontId, flowId, full, routes, shown, positions, sizes, notes, sections, marks]);
 
   /** From the flow view: the item, on the canvas, at the screen pressed. */
   const openScreen = useCallback(
@@ -3484,6 +3489,80 @@ function CanvasBoard({
     },
     [flowItem, reveal],
   );
+
+  /**
+   * The screen an item shows on the canvas now, for full screen to start at: a plain item's
+   * route, or what its frame says on its document (FrameHost.tsx). Undefined at its start.
+   */
+  const screenShown = useCallback(
+    (item: CanvasItem) => {
+      let screen: string | undefined = routes[item.id]?.[routes[item.id]!.length - 1];
+      if (item.viewport) {
+        try {
+          const frame = worldRef.current?.querySelector<HTMLIFrameElement>(`iframe[data-canvas-frame="${CSS.escape(item.id)}"]`);
+          screen = frame?.contentDocument?.documentElement.dataset.canvasScreen || undefined;
+        } catch {
+          screen = undefined;
+        }
+      }
+      return screen && screen !== (item.start ?? item.path ?? "") ? screen : undefined;
+    },
+    [routes],
+  );
+  const openFullScreen = useCallback((item: CanvasItem) => setFull({ id: item.id, screen: screenShown(item) }), [screenShown]);
+  const fullItem = full ? shown.find((item) => item.id === full.id) : undefined;
+  // Full screen's list of items, in the canvas's reading order (rows top to bottom, each left to
+  // right), where a titled section reads as one block: its items come together under its title,
+  // in their own rows. An item belongs to the smallest section holding its centre. Items in no
+  // section that come one after another share an untitled group, so the list keeps the order of
+  // the board: items laid out under a section come after it. ← and → go down this same list.
+  const fullGroups = useMemo(() => {
+    if (!fullItem) return [];
+    const titled = sections.filter((section) => section.title.trim());
+    type Box = { item: CanvasItem; x: number; y: number; h: number };
+    const inSection = new Map<string, Box[]>();
+    const units: { x: number; y: number; h: number; section?: CanvasSection; item?: Box }[] = [];
+    for (const item of shown) {
+      const at = positions[item.id] ?? item;
+      const box = { item, x: at.x, y: at.y, h: ITEM_HEAD + item.height };
+      const cx = at.x + item.width / 2;
+      const cy = at.y + box.h / 2;
+      const home = titled
+        .filter((s) => cx >= s.x && cx <= s.x + s.width && cy >= s.y && cy <= s.y + s.height)
+        .sort((a, b) => a.width * a.height - b.width * b.height)[0];
+      if (!home) units.push({ ...box, item: box });
+      else if (inSection.has(home.id)) inSection.get(home.id)!.push(box);
+      else {
+        inSection.set(home.id, [box]);
+        units.push({ x: home.x, y: home.y, h: home.height, section: home });
+      }
+    }
+    const groups: { title?: string; items: CanvasItem[] }[] = [];
+    for (const unit of readingOrder(units)) {
+      if (unit.section) groups.push({ title: unit.section.title.trim(), items: readingOrder(inSection.get(unit.section.id)!).map((box) => box.item) });
+      else if (groups.length && groups[groups.length - 1]!.title === undefined) groups[groups.length - 1]!.items.push(unit.item!.item);
+      else groups.push({ items: [unit.item!.item] });
+    }
+    return groups;
+  }, [fullItem, shown, positions, sections]);
+  // One of the share panel, the trash, and a notice at a time: they open in the same corner.
+  const toggleShare = () => {
+    if (!shareOpen) {
+      window.clearTimeout(toastTimer.current);
+      setToast(null);
+      setTrashOpen(false);
+    }
+    setShareOpen((open) => !open);
+  };
+  // Back shows the canvas as it was. After stepping to an item out of view, the view moves only
+  // as far as needed to show it, and it comes to the front: the person finds the one they looked at last.
+  const closeFullScreen = useCallback(() => {
+    setFull(null);
+    setShareOpen(false);
+    if (!fullItem) return;
+    setFrontId(fullItem.id);
+    reveal([fullItem]);
+  }, [fullItem, reveal, setShareOpen]);
 
   const resetCamera = useCallback(() => setCamera(DEFAULT_CAMERA), [setCamera]);
 
@@ -4384,10 +4463,12 @@ function CanvasBoard({
       const plain = !event.metaKey && !event.ctrlKey && !event.altKey;
       // Previews keep their own keys; the canvas, its toolbar, and pins take these. Not a field,
       // even one in a toolbar (a note can open under a toolbar's button), and not while the
-      // flow view is open over the canvas: it has keys of its own (FlowView.tsx).
+      // flow view or full screen is open over the canvas: they have keys of their own
+      // (FlowView.tsx, FullScreen.tsx).
+      const covered = !!viewport.parentElement?.querySelector(".canvas-flow, .canvas-full");
       const canvasFocus =
         !(event.target instanceof Element && typingIn(event.target)) &&
-        !viewport.parentElement?.querySelector(".canvas-flow") &&
+        !covered &&
         (event.target === viewport ||
         event.target === document.body ||
         (event.target instanceof Element && event.target.closest(".canvas-toolbar, .canvas-pin-bubble") !== null) ||
@@ -4400,8 +4481,9 @@ function CanvasBoard({
         !event.shiftKey &&
         !event.altKey &&
         event.key.toLowerCase() === "z" &&
-        // From anywhere on the canvas, a grip included, but not in a preview, which keeps its own keys.
-        !(event.target instanceof Element && (event.target.closest(".canvas-preview") || typingIn(event.target)))
+        // From anywhere on the canvas, a grip included, but not in a preview, which keeps its own keys,
+        // nor in full screen, where the canvas and what an undo changes are out of sight.
+        !(event.target instanceof Element && (event.target.closest(".canvas-preview, .canvas-full") || typingIn(event.target)))
       ) {
         event.preventDefault();
         void undoSavedRef.current();
@@ -4853,7 +4935,7 @@ function CanvasBoard({
   }, [agentOn, unsentCount]);
   return (
     <SendContext.Provider value={sendWords}>
-    <div className="canvas-root" data-background={background === "default" ? undefined : background}>
+    <div className="canvas-root" data-background={background === "default" ? undefined : background} data-full={fullItem ? "" : undefined}>
       <div
         ref={viewportRef}
         className="canvas-viewport"
@@ -4938,6 +5020,7 @@ function CanvasBoard({
               route={routes[item.id]?.[routes[item.id]!.length - 1]}
               onRestart={restartRoute}
               onFlow={openFlow}
+              onFullScreen={openFullScreen}
               onPickVersion={!shared && !annotating && !setAsideIds.has(item.id) ? pickVersion : undefined}
               onUnpick={!shared && !annotating ? unpickVersion : undefined}
               picked={picks[item.id] ?? !!item.picked}
@@ -5187,20 +5270,7 @@ function CanvasBoard({
         {!shared && (
           <>
             <span className="canvas-separator" aria-hidden="true" />
-            <ShareButton
-              buttonRef={shareButtonRef}
-              busy={sharing}
-              open={shareOpen}
-              onClick={() => {
-                // One of the share panel, the trash, and a notice at a time: they open in the same corner.
-                if (!shareOpen) {
-                  window.clearTimeout(toastTimer.current);
-                  setToast(null);
-                  setTrashOpen(false);
-                }
-                setShareOpen((open) => !open);
-              }}
-            />
+            <ShareButton buttonRef={fullItem ? null : shareButtonRef} busy={sharing} open={shareOpen} onClick={toggleShare} />
           </>
         )}
       </div>
@@ -5239,10 +5309,13 @@ function CanvasBoard({
       </div>
       {shareOpen && (
         <SharePanel
+          // A new panel for each item shown full screen, so it offers the one on screen.
+          key={fullItem?.id ?? ""}
           scopes={shareScopes}
-          whole={shareContents(null).items}
+          whole={shareContents().items}
+          current={fullItem && { id: fullItem.id, name: fullItem.name }}
           busy={sharing}
-          onDownload={(section) => void share(section)}
+          onDownload={(scope) => void share(scope)}
           onClose={closeSharePanel}
         />
       )}
@@ -5258,6 +5331,17 @@ function CanvasBoard({
           noteOpen={!!openAnnotation && openAnnotation.original.itemId === flowItem.id}
           onCloseNote={annotationHandlers.onSave}
           onClose={closeFlow}
+        />
+      )}
+      {fullItem && (
+        <FullScreen
+          item={fullItem}
+          groups={fullGroups}
+          screen={full?.screen}
+          onStep={openFullScreen}
+          onClose={closeFullScreen}
+          onNotice={notify}
+          share={!shared && <ShareButton buttonRef={shareButtonRef} busy={sharing} open={shareOpen} onClick={toggleShare} />}
         />
       )}
       {inspectTool && designSystem && (

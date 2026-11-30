@@ -330,7 +330,7 @@ const DRAW_TIMEOUT = 4000;
  *
  * A thumbnail is inert: it is for looking, and takes no focus or clicks. An opened card is
  * `usable`: the person can try it before putting it back. It is then always the item's own
- * page in a frame (in=page), as Open in new tab shows it, so its links and router calls stay
+ * page in a frame (in=page), as full screen shows it, so its links and router calls stay
  * in it and nothing it does reaches the canvas behind. The canvas only listens to the frames
  * of items on the board.
  */

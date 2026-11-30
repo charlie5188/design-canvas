@@ -3,9 +3,8 @@ import { type PointerEvent as ReactPointerEvent, useCallback, useContext, useEff
 import { type AnnotationHandlers, AnnotationLink, AnnotationPin } from "./AnnotationView";
 import { type Annotation, fingerprintItem } from "./annotations";
 import { type BoardEdge, DiscardButton, SAVE_OVERDUE_MS, useOverdue, WorkingBeam, WorkingTag } from "./Board";
-import { frameUrl, hasAddress } from "./bridge";
 import type { Fresh } from "./fresh";
-import { AnnotateIcon, CopyIcon, GripIcon, Icon, MoreIcon, OpenIcon, PickIcon, RestartIcon, RouteIcon, StartHereIcon, StatesIcon, TrashIcon } from "./icons";
+import { AnnotateIcon, CopyIcon, FullScreenIcon, GripIcon, Icon, MoreIcon, PickIcon, RestartIcon, RouteIcon, StartHereIcon, StatesIcon, TrashIcon } from "./icons";
 import { labels } from "./labels";
 import type { Position } from "./layout";
 import type { MoveSent } from "./marks";
@@ -17,7 +16,7 @@ import type { CanvasItem } from "./types";
 const MOVE_STEP = 8;
 
 /**
- * The actions an item needs seldom: open it alone, and move it to the trash. They sit behind
+ * The actions an item needs seldom: show it full screen, and move it to the trash. They sit behind
  * one "More" button, so the row has at most three fixed controls, and the trash is not one
  * press away, beside the controls used all the time. Opened by a press; Escape, a press
  * outside it, or a choice closes it.
@@ -27,12 +26,14 @@ function ItemMore({
   onTrash,
   onCopyName,
   onStartHere,
+  onFullScreen,
 }: {
   item: CanvasItem;
   onTrash?: (item: CanvasItem) => void;
   onCopyName?: (name: string) => void;
   /** Present once the item has left its start (start.ts). */
   onStartHere?: () => void;
+  onFullScreen?: (item: CanvasItem) => void;
 }) {
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLSpanElement>(null);
@@ -51,8 +52,7 @@ function ItemMore({
       window.removeEventListener("keydown", key, true);
     };
   }, [open]);
-  // A shared file is read-only: nothing to trash, so with no address to open either, there is no menu.
-  if (!onTrash && !hasAddress && !onCopyName) return null;
+  if (!onTrash && !onFullScreen && !onCopyName) return null;
   return (
     <span className="canvas-item-more" ref={wrap}>
       <button
@@ -83,20 +83,22 @@ function ItemMore({
               {labels.startHereHint}
             </button>
           )}
-          {/* A new tab keeps the canvas, its camera, and preview state intact.
-              A shared file shown inside another page has no address to open. */}
-          {hasAddress && (
-            <a
-              className="canvas-item-menu-entry canvas-open"
-              href={frameUrl(item.id)}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label={labels.openAlone(item.name)}
-              onClick={() => setOpen(false)}
+          {/* Over the canvas, in the canvas's tab, so the way back and to the other items is
+              one press (FullScreen.tsx). It took the place of Open in new tab, which left the
+              person in a tab with no way back. */}
+          {onFullScreen && (
+            <button
+              type="button"
+              className="canvas-item-menu-entry"
+              aria-label={labels.fullScreen(item.name)}
+              onClick={() => {
+                setOpen(false);
+                onFullScreen(item);
+              }}
             >
-              <OpenIcon />
-              {labels.openAloneHint}
-            </a>
+              <FullScreenIcon />
+              {labels.fullScreenHint}
+            </button>
           )}
           {/* The name is unique on the canvas, so pasting two or three names into the chat
               ("merge the header of A with the list of B") is enough for the agent to find them. */}
@@ -159,6 +161,7 @@ export function CanvasItemView({
   route,
   onRestart,
   onFlow,
+  onFullScreen,
   onPickVersion,
   onUnpick,
   picked,
@@ -202,6 +205,8 @@ export function CanvasItemView({
   onRestart: (id: string) => void;
   /** Opens the flow view of an item with more than one screen (FlowView.tsx). */
   onFlow: (item: CanvasItem) => void;
+  /** Shows the item full screen over the canvas (FullScreen.tsx). */
+  onFullScreen?: (item: CanvasItem) => void;
   /** Absent where a pick cannot be saved or would mean nothing: a shared file, while annotating, an item already set aside. */
   onPickVersion?: (item: CanvasItem) => void;
   /** Takes the pick back. Absent where nothing can be saved: a shared file, while annotating. */
@@ -498,7 +503,13 @@ export function CanvasItemView({
                 <PickIcon />
               </button>
             )}
-            <ItemMore item={item} onTrash={onTrash} onCopyName={onCopyName} onStartHere={(used || !!route) && onStartHere ? startHere : undefined} />
+            <ItemMore
+              item={item}
+              onTrash={onTrash}
+              onCopyName={onCopyName}
+              onStartHere={(used || !!route) && onStartHere ? startHere : undefined}
+              onFullScreen={onFullScreen}
+            />
           </span>
         </span>
       </div>

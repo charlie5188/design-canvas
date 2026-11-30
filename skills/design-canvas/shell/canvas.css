@@ -3427,3 +3427,170 @@ html[data-canvas-alt] .canvas-frame-root * {
   display: list-item;
   margin: 0;
 }
+
+/* Full screen (FullScreen.tsx): one item at its real size over the canvas, in the canvas's
+   colors, as the flow view is. The stage scrolls; the item sits in the middle of what is left
+   under the bars, and at the top of it once it is taller than that. */
+.canvas-full {
+  /* The bar's height: 32 px controls with 8 px above and below. */
+  --canvas-full-bar: 48px;
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  background: var(--canvas-bg-color);
+  outline: none;
+  animation: canvas-fade-in var(--canvas-slow) var(--canvas-ease);
+}
+.canvas-full-bar {
+  inset: 0 0 auto;
+  justify-content: space-between;
+  gap: 8px;
+  box-sizing: border-box;
+  block-size: var(--canvas-full-bar);
+  padding: 0 8px;
+  border: 0;
+  border-block-end: 1px solid var(--canvas-border-color);
+  border-radius: 0;
+  box-shadow: none;
+}
+.canvas-full-start,
+.canvas-full-end {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.canvas-full-start {
+  min-inline-size: 0;
+}
+.canvas-full-end {
+  flex: none;
+}
+/* Hints open under the bar; at its end they line up with the window's edge. */
+.canvas-full-bar [data-tip]::after {
+  inset-block: calc(100% + 8px) auto;
+}
+.canvas-full-end [data-tip]:hover::after,
+.canvas-full-end [data-tip]:focus-visible::after {
+  inset-inline: auto 0;
+}
+/* The screen: everything under the bar. */
+.canvas-full-stage {
+  position: absolute;
+  inset: var(--canvas-full-bar) 0 0;
+  display: flex;
+  box-sizing: border-box;
+  overflow: auto;
+}
+.canvas-full-box {
+  flex: none;
+  margin: auto;
+  overflow: hidden;
+  background: var(--canvas-surface-color);
+  box-shadow: 0 0 0 1px var(--canvas-border-color), var(--canvas-shadow-raised);
+}
+/* As wide as the screen or wider: it fills the width from the top, with no frame, like a page in
+   a window. Room for a scroll bar stays, so one that comes and goes never changes the scale. */
+.canvas-full-stage[data-fills] {
+  scrollbar-gutter: stable;
+}
+.canvas-full-stage[data-fills] .canvas-full-box {
+  margin: 0 auto auto;
+  box-shadow: none;
+}
+.canvas-full-box > .canvas-frame {
+  transform-origin: 0 0;
+}
+/* The name ends the bar's start, so it keeps some room before what follows. */
+.canvas-full .canvas-flow-title {
+  padding-inline-end: 8px;
+}
+/* The name opens the list of every item (ItemPicker in FullScreen.tsx). */
+.canvas-full-picker {
+  position: relative;
+  display: flex;
+  min-inline-size: 0;
+}
+.canvas-full-name {
+  min-inline-size: 0;
+  gap: 4px;
+  padding-inline: 4px 6px;
+}
+.canvas-full .canvas-full-name .canvas-flow-title {
+  padding: 0;
+}
+.canvas-full-name > svg {
+  flex: none;
+  color: var(--canvas-subtle-color);
+}
+.canvas-full-list {
+  position: absolute;
+  inset-block-start: calc(100% + 8px);
+  inset-inline-start: 0;
+  display: grid;
+  min-inline-size: 220px;
+  max-inline-size: min(360px, calc(100vw - 32px));
+  max-block-size: min(480px, calc(100vh - 80px));
+  overflow: auto;
+  padding: 4px;
+  border: 1px solid var(--canvas-border-color);
+  border-radius: var(--canvas-radius-l);
+  background: var(--canvas-surface-color);
+  box-shadow: var(--canvas-shadow-overlay);
+  color: var(--canvas-text-color);
+  font-size: 13px;
+}
+.canvas-full-group {
+  display: grid;
+}
+.canvas-full-group + .canvas-full-group {
+  margin-block-start: 4px;
+  padding-block-start: 4px;
+  border-block-start: 1px solid var(--canvas-border-color);
+}
+.canvas-full-group-title {
+  padding: 6px 8px 2px;
+  color: var(--canvas-subtle-color);
+  font-size: 12px;
+}
+.canvas-full-list .canvas-item-menu-entry {
+  min-inline-size: 0;
+}
+.canvas-full-list .canvas-item-menu-entry[aria-current="true"] {
+  font-weight: 600;
+}
+.canvas-full-check {
+  display: inline-flex;
+  flex: none;
+  inline-size: 16px;
+}
+.canvas-full-entry {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* The name keeps its words on a phone, where the bar's other words give way to icons. */
+@media (max-width: 480px) {
+  .canvas-toolbar .canvas-button.canvas-full-name {
+    inline-size: auto;
+    padding-inline: 4px 6px;
+    font-size: 14px;
+    gap: 4px;
+  }
+}
+/* Over full screen, the canvas still speaks (a link the item could not follow, a download),
+   under the bar, and the share panel opens under its button there. The changes waiting for
+   the agent stay with the canvas: nothing in full screen adds to them. */
+.canvas-root[data-full] > .canvas-messages,
+.canvas-root[data-full] > .canvas-share-popover {
+  z-index: 9;
+}
+.canvas-root[data-full] > .canvas-messages {
+  inset-block-start: 60px;
+}
+.canvas-root[data-full] > .canvas-share-popover {
+  inset-block-start: 56px;
+  inset-inline-end: 8px;
+}
+.canvas-root[data-full] > .canvas-messages > [data-place="pending"] {
+  display: none;
+}
+

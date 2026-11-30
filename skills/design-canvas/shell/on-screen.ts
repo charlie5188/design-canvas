@@ -5,7 +5,7 @@
 // does not, and the agent had to guess. So the canvas tab the person looks at keeps
 // the dev server told what is on its screen: what is selected, the item last clicked
 // in, the items and board notes in view in reading order under the sections they sit
-// in, with where each sits, and the flow view when it is open. The agent reads it with scripts/view.sh when a
+// in, with where each sits, and the flow view or full screen when one is open. The agent reads it with scripts/view.sh when a
 // message points at something without naming it. Nothing is shown to the person.
 //
 // - Only a tab the person uses reports: it must be visible, and something in it must
@@ -47,6 +47,8 @@ export type ViewInput = {
   lastUsed?: { id: string; name: string };
   /** The flow view, which covers the canvas while it is open. */
   flow?: { id: string; name: string; count: number; screen: ViewScreen };
+  /** The item shown full screen (FullScreen.tsx), which covers the canvas while it is open. */
+  full?: { id: string; name: string };
 };
 
 /**
@@ -122,6 +124,11 @@ export function describeView(view: ViewInput): string {
       "",
       `The flow view is open over the canvas: all ${flow.count} screens of ${ref(flow.name, flow.id)} side by side. The item itself is on ${screenWords(flow.screen)}.`,
     );
+    return lines.join("\n");
+  }
+  // The person sees one item and nothing else: whatever is selected behind it, "this one" is that item.
+  if (view.full) {
+    lines.push("", `Full screen is open over the canvas: the person sees only ${ref(view.full.name, view.full.id)}, at its real size. “This one” is that item.`);
     return lines.join("\n");
   }
 

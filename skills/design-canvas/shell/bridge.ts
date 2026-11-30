@@ -27,16 +27,8 @@ export const FRAME_PAGE = "frame.html";
  */
 export type FrameContext = "canvas" | "page" | "flow";
 
-/**
- * Whether this page has an address of its own to reopen: on the dev server, a
- * web address, or a file on disk. A shared file shown inside another page,
- * such as a preview pane or an embed, is loaded from memory instead (a blob or
- * srcdoc document) and has none.
- */
-export const hasAddress = /^(https?|file):$/.test(window.location.protocol);
-
-/** A link that opens one item alone in a tab. Only for a page with an address (hasAddress). */
-export const frameUrl = (id: string, context?: FrameContext, screen?: string, state?: string) =>
+/** Where an item's own page is: frame.html?item=<id>, or the shared file itself with ?item=<id>. */
+const frameUrl = (id: string, context?: FrameContext, screen?: string, state?: string) =>
   `${shared ? "" : FRAME_PAGE}?${frameQuery(id, context, screen, state)}`;
 
 /** `screen` and `state`: the screen the frame starts at, and which of its states, for the flow view. */

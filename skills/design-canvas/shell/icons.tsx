@@ -93,13 +93,6 @@ const SHAPES = {
       <path d="M18 13.3l-6.3 -6.3" />
     </>
   ),
-  "external-link": (
-    <>
-      <path d="M12 6h-6a2 2 0 0 0 -2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-6" />
-      <path d="M11 13l9 -9" />
-      <path d="M15 4h5v5" />
-    </>
-  ),
   flag: (
     <>
       <path d="M5 5a5 5 0 0 1 7 0a5 5 0 0 0 7 0v9a5 5 0 0 1 -7 0a5 5 0 0 0 -7 0v-9z" />
@@ -138,6 +131,14 @@ const SHAPES = {
       <path d="M3 13a2 2 0 0 1 2 -2h10a2 2 0 0 1 2 2v6a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2l0 -6" />
       <path d="M9 16a1 1 0 1 0 2 0a1 1 0 0 0 -2 0" />
       <path d="M13 11v-4a4 4 0 1 1 8 0v4" />
+    </>
+  ),
+  "arrows-maximize": (
+    <>
+      <path d="M16 4l4 0l0 4" />
+      <path d="M14 10l6 -6" />
+      <path d="M8 20l-4 0l0 -4" />
+      <path d="M4 20l6 -6" />
     </>
   ),
   maximize: (
@@ -274,10 +275,10 @@ export function Icon({ name, size = 16, className }: { name: IconName; size?: nu
 // Every icon comes from icons.tsx: one set, one weight. Toolbar and title icons are 16 px,
 // and the marks inside a pin are 14 px.
 export const GripIcon = () => <Icon name="grip-vertical" />;
-export const OpenIcon = () => <Icon name="external-link" />;
 export const MinusIcon = () => <Icon name="minus" />;
 export const PlusIcon = () => <Icon name="plus" />;
 export const FitIcon = () => <Icon name="maximize" />;
+export const FullScreenIcon = () => <Icon name="arrows-maximize" />;
 export const ResetIcon = () => <Icon name="zoom-reset" />;
 export const SunIcon = () => <Icon name="sun" />;
 export const MoonIcon = () => <Icon name="moon" />;
