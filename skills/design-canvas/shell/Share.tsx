@@ -7,6 +7,12 @@ import { labels } from "./labels";
 import { ITEM_HEAD, type Position } from "./layout";
 import { type CanvasItem, type CanvasNote, type CanvasSection, isSetAside } from "./types";
 
+/**
+ * What one share holds: the whole canvas (neither), one section, or one item. One item is
+ * offered from full screen (FullScreen.tsx), where the person is looking at just that one.
+ */
+export type ShareScope = { section?: string; item?: string };
+
 /** What a share puts in the file: how many items, and the registry ids the file leaves out. */
 type ShareContents = { items: number; leaveOut: { items: string[]; notes: string[]; sections: string[] } };
 
@@ -39,14 +45,15 @@ export function useShare({ items, notes, sections, positions, trash, notify }: S
     };
   }, [items, notes, sections, positions]);
   const contents = useCallback(
-    (section: string | null): ShareContents => {
+    ({ section, item: only }: ShareScope = {}): ShareContents => {
       const holds = (frame: CanvasSection, at: { x: number; y: number } | undefined) =>
         !!at && at.x >= frame.x && at.x <= frame.x + frame.width && at.y >= frame.y && at.y <= frame.y + frame.height;
       const scope = section ? sections.find((s) => s.id === section) : undefined;
       const inScope = (at: { x: number; y: number } | undefined) => !scope || holds(scope, at);
-      const keptItems = items.filter((item) => !trash.includes(item.id) && inScope(centres.items.get(item.id)));
-      const keptNotes = notes.filter((note) => inScope(centres.notes.get(note.id)));
-      const keptSections = sections.filter((s) => s === scope || inScope(centres.sections.get(s.id)));
+      // One item goes alone: the notes and frames around it are about the canvas it came from.
+      const keptItems = items.filter((item) => !trash.includes(item.id) && (only ? item.id === only : inScope(centres.items.get(item.id))));
+      const keptNotes = only ? [] : notes.filter((note) => inScope(centres.notes.get(note.id)));
+      const keptSections = only ? [] : sections.filter((s) => s === scope || inScope(centres.sections.get(s.id)));
       const out = <T extends { id: string }>(all: T[], keep: T[]) => all.filter((entry) => !keep.includes(entry)).map((entry) => entry.id);
       return {
         items: keptItems.length,
@@ -62,20 +69,24 @@ export function useShare({ items, notes, sections, positions, trash, notify }: S
       sections
         .filter((section) => section.title.trim() && !isSetAside(section))
         .sort((a, b) => a.y - b.y || a.x - b.x)
-        .map((section) => ({ id: section.id, title: section.title.trim(), items: contents(section.id).items })),
+        .map((section) => ({ id: section.id, title: section.title.trim(), items: contents({ section: section.id }).items })),
     [sections, contents],
   );
   const share = useCallback(
-    async (only: string | null) => {
+    async (scope: ShareScope = {}) => {
       setSharing(true);
       try {
         // The file is named for the canvas (and the section shared), not its folder, with the day it was made.
         const now = new Date();
         const date = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
         const title = document.title.replace(/\s*·\s*canvas\s*$/, "").trim() || "canvas";
-        const section = only ? sections.find((s) => s.id === only)?.title.trim() : undefined;
-        const name = `${[title, section].filter(Boolean).join(" · ")} ${date}`.replace(/[\\/:*?"<>|]+/g, "-");
-        const file = await downloadSharedFile(contents(only).leaveOut, `${name}.html`);
+        const part = scope.item
+          ? items.find((item) => item.id === scope.item)?.name.trim()
+          : scope.section
+            ? sections.find((s) => s.id === scope.section)?.title.trim()
+            : undefined;
+        const name = `${[title, part].filter(Boolean).join(" · ")} ${date}`.replace(/[\\/:*?"<>|]+/g, "-");
+        const file = await downloadSharedFile(contents(scope).leaveOut, `${name}.html`);
         setOpen(false);
         buttonRef.current?.focus({ preventScroll: true });
         notify(file.missing.length ? `${labels.shared(file.name)}. ${labels.sharedMissing(file.missing)}` : labels.shared(file.name), undefined, file.missing.length > 0);
@@ -86,7 +97,7 @@ export function useShare({ items, notes, sections, positions, trash, notify }: S
         setSharing(false);
       }
     },
-    [notify, sections, contents],
+    [notify, items, sections, contents],
   );
 
   const close = useCallback(() => {
@@ -140,23 +151,29 @@ export function ShareButton({
 /**
  * Before Share downloads the file: what goes in it. A canvas collects many explorations, and the
  * reader often needs one, so a canvas with sections offers the whole canvas or one section; one
- * without sections offers no choice. The download then says so in a notice.
+ * without sections offers no choice. From full screen it also offers the item shown, chosen
+ * first. The download then says so in a notice.
  */
 export function SharePanel({
   scopes,
   whole,
+  current,
   busy,
   onDownload,
   onClose,
 }: {
   scopes: { id: string; title: string; items: number }[];
   whole: number;
+  /** From full screen: the item shown, offered first and chosen, since it is what the person is looking at. */
+  current?: { id: string; name: string };
   busy: boolean;
-  /** `section`: the id of the one section to share, or null for the whole canvas. */
-  onDownload: (section: string | null) => void;
+  onDownload: (scope: ShareScope) => void;
   onClose: () => void;
 }) {
-  const [section, setSection] = useState<string | null>(null);
+  // "" for the whole canvas, "section:<id>", or "item:<id>".
+  const [choice, setChoice] = useState(current ? `item:${current.id}` : "");
+  const scopeOf = (value: string): ShareScope =>
+    value.startsWith("item:") ? { item: value.slice(5) } : value.startsWith("section:") ? { section: value.slice(8) } : {};
   const downloadRef = useRef<HTMLButtonElement>(null);
   useEffect(() => downloadRef.current?.focus({ preventScroll: true }), []);
   return (
@@ -177,14 +194,15 @@ export function SharePanel({
           <Icon name="x" />
         </button>
       </div>
-      {scopes.length > 0 && (
+      {(scopes.length > 0 || current) && (
         <label className="canvas-share-row">
           <span className="canvas-share-label">{labels.shareScope}</span>
           <span className="canvas-share-select">
-            <select value={section ?? ""} onChange={(event) => setSection(event.currentTarget.value || null)}>
+            <select value={choice} onChange={(event) => setChoice(event.currentTarget.value)}>
+              {current && <option value={`item:${current.id}`}>{`${current.name} · ${labels.shareCount(1)}`}</option>}
               <option value="">{`${labels.shareWhole} · ${labels.shareCount(whole)}`}</option>
               {scopes.map((scope) => (
-                <option key={scope.id} value={scope.id}>{`${scope.title} · ${labels.shareCount(scope.items)}`}</option>
+                <option key={scope.id} value={`section:${scope.id}`}>{`${scope.title} · ${labels.shareCount(scope.items)}`}</option>
               ))}
             </select>
             <Icon name="chevron-down" />
@@ -198,7 +216,7 @@ export function SharePanel({
         className="canvas-button canvas-button-primary canvas-share-download"
         disabled={busy}
         aria-busy={busy}
-        onClick={() => onDownload(section)}
+        onClick={() => onDownload(scopeOf(choice))}
       >
         {busy ? labels.sharing : labels.shareDownload}
       </button>

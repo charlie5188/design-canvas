@@ -41,8 +41,9 @@ const NOTICE_MS = 2500;
 /**
  * What an item's own page says about a link the item did not show, or a form it did not
  * send, in the canvas's words (Canvas.tsx `followLink`). Null for a link that says nothing.
+ * Full screen (FullScreen.tsx) says the same.
  */
-function noticeOf(item: CanvasItem, message: FrameMessage): string | null {
+export function noticeOf(item: CanvasItem, message: FrameMessage): string | null {
   if (message.type === "form") return labels.formBlocked;
   if (message.type !== "link") return null;
   const named = linkName(message.href);

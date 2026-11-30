@@ -2991,7 +2991,7 @@ test("an item's actions sit at its top right: Ask with quick requests, Pick, and
     await page.keyboard.press('Escape')
     await expect(item.locator('.canvas-pin')).toHaveCount(1)
     // More holds what is used seldom. It opens on a press and closes on Escape or a press outside.
-    const open = page.getByRole('link', { name: 'Open Version B in a new tab' })
+    const open = page.getByRole('button', { name: 'Show Version B full screen' })
     const trash = page.getByRole('button', { name: 'Move Version B to the trash' })
     await expect(trash).toHaveCount(0)
     await item.locator('.canvas-preview').hover()
@@ -3011,6 +3011,83 @@ test("an item's actions sit at its top right: Ask with quick requests, Pick, and
     await page.locator('.canvas-toast').getByRole('button', { name: 'Undo' }).click()
     await expect(item).toBeVisible()
     expect(Math.abs((await item.boundingBox())!.x - before.x)).toBeLessThan(1)
+    expect(errors).toEqual([])
+  } finally {
+    await restoreRegistry(page, original)
+  }
+})
+
+test('full screen shows an item over the canvas, goes to the others from its list, shares the one shown, and Escape goes back', async ({ page, baseURL }) => {
+  const original = readFileSync(REGISTRY, 'utf8')
+  const seen = () => spawnSync('bash', [VIEW, baseURL!], { encoding: 'utf8' }).stdout
+  try {
+    const errors = collectErrors(page)
+    writeFileSync(REGISTRY, withVersions(original))
+    await servesId(page, 'c')
+    await page.goto('/')
+    const item = page.locator('.canvas-item[data-canvas-item="b"]')
+    await expect(item).toBeVisible()
+    await page.waitForTimeout(600)
+    await item.locator('.canvas-preview').hover()
+    await page.getByRole('button', { name: 'More actions for Version B' }).click()
+    await page.getByRole('button', { name: 'Show Version B full screen' }).click()
+    const view = page.locator('.canvas-full')
+    await expect(page.getByRole('dialog', { name: 'Version B, full screen' })).toBeVisible()
+    // The item is its own page in a frame, at its real size, framed in the middle of the screen under
+    // the bar, which spans the top; the canvas under it takes no focus.
+    await expect(view.locator('iframe')).toHaveAttribute('src', /item=b&in=page/)
+    await expect(page.frameLocator('.canvas-full iframe').locator('body')).toContainText('Canvas is ready')
+    const box = (await view.locator('.canvas-full-box').boundingBox())!
+    expect(Math.round(box.width)).toBe(360)
+    const bar = (await view.locator('.canvas-full-bar').boundingBox())!
+    expect(bar.y).toBe(0)
+    expect(Math.round(bar.width)).toBe(page.viewportSize()!.width)
+    expect(box.y).toBeGreaterThan(bar.y + bar.height)
+    await expect(page.locator('.canvas-viewport')).toHaveAttribute('inert', '')
+    // Back has focus, so Escape works at once.
+    await expect(view.getByRole('button', { name: 'Back to the canvas (Esc)' })).toBeFocused()
+    // The agent reads that the person sees this one item, so "this one" in the chat is it.
+    await expect.poll(seen).toContain('Full screen is open over the canvas: the person sees only Version B (id b)')
+    // ← and → are the prototype's: they never change the item, also before it was pressed.
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('ArrowLeft')
+    await expect(page.getByRole('dialog', { name: 'Version B, full screen' })).toBeVisible()
+    // The name opens the list of every item, the one shown marked and focused; a choice shows
+    // that item and closes the list.
+    await view.getByRole('button', { name: 'Version B: show another item' }).click()
+    const list = view.getByRole('group', { name: 'Items on the canvas' })
+    await expect(list.getByRole('button')).toHaveText(['Example · replace me', 'Version B', 'Version C'])
+    await expect(list.getByRole('button', { name: 'Version B' })).toHaveAttribute('aria-current', 'true')
+    await expect(list.getByRole('button', { name: 'Version B' })).toBeFocused()
+    await list.getByRole('button', { name: 'Version C' }).click()
+    await expect(page.getByRole('dialog', { name: 'Version C, full screen' })).toBeVisible()
+    await expect(view.locator('iframe')).toHaveAttribute('src', /item=c&in=page/)
+    await expect.poll(seen).toContain('the person sees only Version C (id c)')
+    // Escape closes the list, not full screen.
+    await view.getByRole('button', { name: 'Version C: show another item' }).click()
+    await page.keyboard.press('Escape')
+    await expect(list).toHaveCount(0)
+    await expect(view).toBeVisible()
+    await view.getByRole('button', { name: 'Version C: show another item' }).click()
+    await list.getByRole('button', { name: 'Example · replace me' }).click()
+    await expect(page.getByRole('dialog', { name: 'Example · replace me, full screen' })).toBeVisible()
+    await expect(list).toHaveCount(0)
+    // Share offers the item shown first, and the file holds only it.
+    await view.getByRole('button', { name: 'Share as an HTML file' }).click()
+    const panel = page.getByRole('dialog', { name: 'Share as a file' })
+    await expect(panel.locator('select')).toHaveValue('item:example')
+    const sent = page.waitForRequest((request) => request.url().includes('/__design-canvas/share'))
+    const download = page.waitForEvent('download')
+    await panel.getByRole('button', { name: 'Download' }).click()
+    expect(JSON.parse((await sent).postData()!).leaveOut.items).toEqual(['b', 'c'])
+    expect((await download).suggestedFilename()).toMatch(/^Smoke · Example/)
+    await expect(page.locator('.canvas-toast')).toContainText('Downloaded Smoke · Example')
+    // Escape returns to the canvas as it was.
+    await expect(view.getByRole('button', { name: 'Share as an HTML file' })).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(view).toHaveCount(0)
+    await expect(page.locator('.canvas-viewport')).not.toHaveAttribute('inert', '')
+    await expect(item).toBeVisible()
     expect(errors).toEqual([])
   } finally {
     await restoreRegistry(page, original)
@@ -3875,7 +3952,7 @@ test('a shared file works from disk, frames included, without the agent tools', 
     // A shared file is read-only: no trash to open and nothing to move into it.
     await expect(page.getByRole('button', { name: /^Trash/ })).toHaveCount(0)
     await page.getByRole('button', { name: /^More actions for / }).first().click()
-    await expect(page.getByRole('link', { name: /in a new tab/ }).first()).toBeVisible()
+    await expect(page.getByRole('button', { name: /full screen$/ }).first()).toBeVisible()
     await expect(page.getByRole('button', { name: /to the trash$/ })).toHaveCount(0)
     await expect(page.getByRole('button', { name: /^Copy the name / })).toHaveCount(0)
     await page.keyboard.press('Escape')
@@ -3926,8 +4003,15 @@ test('a shared file works from disk, frames included, without the agent tools', 
       await expect(hosted.frameLocator('.canvas-item[data-canvas-item="phone"] iframe').locator('body'), way).toContainText(
         'Canvas is ready',
       )
-      // Inside another page an item has no address of its own, and a shared file cannot trash: no More menu.
-      await expect(hosted.getByRole('button', { name: /^More actions for / }), way).toHaveCount(0)
+      // Inside another page an item has no address of its own, and a shared file cannot trash:
+      // More holds Full screen alone, and full screen offers no new tab.
+      await hosted.getByRole('button', { name: /^More actions for / }).first().click()
+      await expect(hosted.locator('.canvas-item-menu > *'), way).toHaveCount(1)
+      await hosted.getByRole('button', { name: /full screen$/ }).click()
+      await expect(hosted.locator('.canvas-full'), way).toBeVisible()
+      await expect(hosted.getByRole('link', { name: /in a new tab/ }), way).toHaveCount(0)
+      await page.keyboard.press('Escape')
+      await expect(hosted.locator('.canvas-full'), way).toHaveCount(0)
       await page.keyboard.press('Escape')
       const embeddedWorld = hosted.locator('.canvas-world')
       const start = await embeddedWorld.evaluate((element) => getComputedStyle(element).transform)
@@ -3995,7 +4079,7 @@ test('Share can share one section: the rest is not in the file at all', async ({
     await page.getByRole('button', { name: 'Share as an HTML file' }).click()
     const panel = page.getByRole('dialog', { name: 'Share as a file' })
     await expect(panel.locator('select option')).toHaveText(['Whole canvas · 1 item', 'Corner · 0 items'])
-    await panel.locator('select').selectOption('corner')
+    await panel.locator('select').selectOption({ label: 'Corner · 0 items' })
     const download = page.waitForEvent('download')
     await panel.getByRole('button', { name: 'Download' }).click()
     const file = await download
