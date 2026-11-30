@@ -20,6 +20,9 @@
 //   (scripts/reply.sh): a question gets its answer where it was asked, and a
 //   note the agent could not apply says why, instead of both being lost in the
 //   chat. The last answers are kept here for a page that opens later.
+// - The tab the person uses posts what it shows to `<AGENT_PATH>/view`
+//   (on-screen.ts), and the agent reads it with scripts/view.sh when the chat
+//   says "this one" without naming an item.
 // - Only the canvas page itself may send, and browsers may not listen or reply.
 //   Otherwise any web page open in the browser could instruct the agent, or
 //   read what was meant for it, through this port.
@@ -48,6 +51,26 @@ export type SharedFile = { name: string; html: string; missing: string[] };
 const DEFAULT_WAIT_S = 3600;
 const BUSY_MS = 15 * 60_000;
 const MAX_BODY = 256 * 1024;
+/** A description of the screen is a few hundred words at most. */
+const MAX_VIEW = 32 * 1024;
+
+/** The latest description of what the person sees (on-screen.ts), from the tab `tab`. */
+type Seen = { tab: string; text: string; at: number; closedAt?: number };
+const ago = (ms: number) => {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 90) return `${s} second${s === 1 ? "" : "s"} ago`;
+  const m = Math.round(s / 60);
+  return m < 90 ? `${m} minutes ago` : `${Math.round(m / 60)} hours ago`;
+};
+/** What scripts/view.sh prints. */
+function describeSeen(seen: Seen | undefined, now = Date.now()): string {
+  if (!seen)
+    return "No canvas tab has said what it shows since the canvas's dev server started: nobody has used the canvas since, or the tab runs an older shell. Ask the person which item they mean.\n";
+  const head = seen.closedAt
+    ? `The person closed or left the canvas tab ${ago(now - seen.closedAt)}. It last showed this, ${ago(now - seen.at)}:`
+    : `What the person sees on the design canvas, as of ${ago(now - seen.at)}:`;
+  return `${head}\n\n${seen.text}\n`;
+}
 /** How often a canvas edit starts again when registry.tsx changes under it before it gives up. */
 const EDIT_ATTEMPTS = 5;
 const LOCAL_HOST = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/;
@@ -289,6 +312,9 @@ function channel(): Plugin {
       let handlingTimer: Timer | undefined;
       // Newest last. A restart of the dev server forgets them; the page keeps the ones it showed.
       let replies: AgentReply[] = [];
+      // The latest description of what the person sees. Kept in memory only: it is about
+      // now, and a restart forgets it until the person's tab is used again.
+      let seen: Seen | undefined;
 
       const state = (): AgentState => (listener ? "listening" : Date.now() < busyUntil ? "working" : "off");
       const status = (finished = false): AgentStatus => {
@@ -386,6 +412,38 @@ function channel(): Plugin {
           if (!localHost(request) || fromBrowser(request)) return send(response, 403, "Only the agent says done");
           broadcast(finish());
           return send(response, 204, "");
+        }
+
+        // What the person sees (on-screen.ts). The tab in use posts it; only the agent reads
+        // it (scripts/view.sh), since item names and notes are the person's.
+        if (request.method === "GET" && url.pathname === "/view") {
+          if (!localHost(request) || fromBrowser(request)) return send(response, 403, "Only the agent reads the view");
+          return send(response, 200, describeSeen(seen));
+        }
+
+        if (request.method === "POST" && url.pathname === "/view") {
+          if (!fromCanvasPage(request)) return send(response, 403, "Not allowed");
+          const closed = url.searchParams.get("closed");
+          if (closed !== null) {
+            if (seen && seen.tab === closed) seen = { ...seen, closedAt: Date.now() };
+            return send(response, 204, "");
+          }
+          readBody(request, MAX_VIEW).then(
+            (body) => {
+              let parsed: { tab?: unknown; text?: unknown } = {};
+              try {
+                parsed = JSON.parse(body);
+              } catch {
+                // Falls through to the 400 below.
+              }
+              const { tab, text } = parsed;
+              if (typeof tab !== "string" || typeof text !== "string" || !text.trim()) return send(response, 400, "Expected { tab, text }");
+              seen = { tab: tab.slice(0, 40), text, at: Date.now() };
+              send(response, 204, "");
+            },
+            () => send(response, 413, "Too large"),
+          );
+          return;
         }
 
         if (request.method === "POST" && url.pathname === "/send") {

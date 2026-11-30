@@ -1,8 +1,10 @@
 // Paths and event names the page and the dev server share. Kept apart from
 // agent-channel.ts, which runs in Node, so the page can import them safely.
 
-/** Where the page talks to the agent: `listen`, `send`, `done`, and `reply` are under it. */
+/** Where the page talks to the agent: `listen`, `send`, `done`, `reply`, and `view` are under it. */
 export const AGENT_PATH = "/__design-canvas/agent";
+/** What the person sees on the canvas, in words (on-screen.ts): the page posts it, scripts/view.sh reads it. */
+export const VIEW_PATH = `${AGENT_PATH}/view`;
 /** Vite's HMR channel carries state changes to open pages. */
 export const AGENT_EVENT = "design-canvas:agent";
 /** The agent's answer to one note, shown on that note's pin. */

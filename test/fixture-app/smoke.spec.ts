@@ -8,6 +8,7 @@ import { test as base, expect, type Locator, type Page } from '@playwright/test'
 const LISTEN = fileURLToPath(new URL('../../skills/design-canvas/scripts/listen.sh', import.meta.url))
 const SHARE = fileURLToPath(new URL('../../skills/design-canvas/scripts/share.sh', import.meta.url))
 const REPLY = fileURLToPath(new URL('../../skills/design-canvas/scripts/reply.sh', import.meta.url))
+const VIEW = fileURLToPath(new URL('../../skills/design-canvas/scripts/view.sh', import.meta.url))
 
 function collectErrors(page: Page) {
   const errors: string[] = []
@@ -1761,6 +1762,58 @@ test('Shift + click adds to the selection and takes out of it, and Delete remove
     expect(errors).toEqual([])
   } finally {
     await restoreRegistry(page, original)
+  }
+})
+
+test('the agent reads what the person sees: the selection, the item last pressed, and the rows in view by section, from the tab in use only', async ({ page, request, baseURL }) => {
+  const original = readFileSync(REGISTRY, 'utf8')
+  const origin = new URL(baseURL!).origin
+  const view = () => spawnSync('bash', [VIEW, baseURL!], { encoding: 'utf8' }).stdout
+  try {
+    // Web pages can neither read nor write it.
+    expect((await request.get('/__design-canvas/agent/view', { headers: { Origin: 'http://example.com' } })).status()).toBe(403)
+    expect((await request.post('/__design-canvas/agent/view', { data: { tab: 'x', text: 'From a script' } })).status()).toBe(403)
+    // What another tab said last.
+    expect((await request.post('/__design-canvas/agent/view', { headers: { Origin: origin }, data: { tab: 'other', text: 'The other tab' } })).status()).toBe(204)
+    writeFileSync(REGISTRY, withVersions(original))
+    await servesId(page, 'c')
+    await page.goto('/')
+    const b = page.locator('.canvas-item[data-canvas-item="b"]')
+    const c = page.locator('.canvas-item[data-canvas-item="c"]')
+    await expect(c).toBeVisible()
+    // Only looked at, as a tab the agent opens to check its work: it says nothing.
+    await page.waitForTimeout(800)
+    expect(view()).toContain('The other tab')
+    // Used: selected in a different order than they are read.
+    await c.locator('.canvas-name').click()
+    await b.locator('.canvas-name').click({ modifiers: ['ControlOrMeta'] })
+    await expect.poll(view).toContain('Selected: Version B (id b), Version C (id c)')
+    const seen = view()
+    expect(seen).toMatch(/^What the person sees on the design canvas, as of \d+ seconds? ago:/)
+    expect(seen).toContain('Last pressed inside: Version B (id b)')
+    // One row, left to right, each with where it sits on the screen: "the left one" is the example.
+    expect(seen).toMatch(/Row 1:\n- Example · replace me \(id example\): left, whole\n- Version B \(id b\): centre, whole\n- Version C \(id c\): right, whole\n/)
+    // Leaving the page says so, and keeps what it showed last.
+    await page.goto('about:blank')
+    await expect.poll(view).toMatch(/^The person closed or left the canvas tab \d+ seconds? ago\. It last showed this/)
+    expect(view()).toContain('Selected: Version B (id b), Version C (id c)')
+    // Back in the same tab, with B and C in a section: the rows go under it, in screen order.
+    writeFileSync(
+      REGISTRY,
+      withVersions(original).replace(
+        'export const sections: CanvasSection[] = [];',
+        'export const sections: CanvasSection[] = [\n  { id: "pair", title: "Pair", x: 380, y: -60, width: 800, height: 320 },\n];',
+      ),
+    )
+    await servesId(page, 'pair')
+    await page.goto('/')
+    await expect
+      .poll(view)
+      .toMatch(
+        /Not in a section:\n {2}Row 1:\n {2}- Example · replace me \(id example\): left, whole\nSection “Pair” \(id pair\):\n {2}Row 1:\n {2}- Version B \(id b\): centre, whole\n {2}- Version C \(id c\): right, whole/,
+      )
+  } finally {
+    writeFileSync(REGISTRY, original)
   }
 })
 
