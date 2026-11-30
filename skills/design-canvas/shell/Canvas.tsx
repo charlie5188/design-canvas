@@ -96,6 +96,7 @@ import { type InspectRecord, useInspect } from "./inspect-edit";
 import { type DesignSystem, selectable, showProp, showStyle } from "./inspect-read";
 import { type FlowStep, FlowView } from "./FlowView";
 import { opensNewTab, screenIndex, screensOf } from "./routes";
+import { useOnScreen, type ViewBox, type ViewInput, type ViewScreen } from "./on-screen";
 import { labels } from "./labels";
 import { useLinks } from "./links";
 import { pickedPaths, versionSpot } from "./lineage";
@@ -429,15 +430,19 @@ function CanvasBoard({
   // Set for one tick after a pan or move, so the click it ends on stays silent.
   const clickSuppressed = useRef(false);
 
+  // Told when the view settles, so the agent's picture of the screen follows it (on-screen.ts).
+  const viewMoved = useRef(() => {});
   // The camera (camera.ts). It decides when the layout is written; what is in it is here.
   const writeLayout = useCallback(
-    (now: Camera) =>
+    (now: Camera) => {
       saveLayout(storageKey, now, positionsRef.current, theme?.get(), {
         ids: trashRef.current,
         kept: [...trashKept.current],
         inRegistry: !shared,
         at: trashTimes.current,
-      }),
+      });
+      viewMoved.current();
+    },
     [storageKey, theme],
   );
   // Chrome in screen space that follows the canvas (the Ask bar over a selection) places itself after each paint.
@@ -3384,6 +3389,84 @@ function CanvasBoard({
     [annotationHandlers, flowRefOf, openAnnotation, pending, visibleAnnotations],
   );
   const flowItem = flowId ? shown.find((item) => item.id === flowId) : undefined;
+
+  // What the person sees, in words, for the agent to read when the chat says "this one"
+  // instead of naming an item (on-screen.ts). Measured from the page as drawn, so the
+  // camera, moves, and resizes need no math of their own here.
+  const screenOfItem = (item: CanvasItem): ViewScreen | undefined => {
+    const all = screensOf(item);
+    if (all.length < 2) return undefined;
+    const trail = routes[item.id];
+    const index = Math.max(0, screenIndex(item, trail?.[trail.length - 1] ?? item.start ?? item.path ?? ""));
+    return { index, count: all.length, path: all[index]!.path };
+  };
+  const reportView = useOnScreen((): ViewInput | null => {
+    const viewport = viewportRef.current;
+    if (!viewport) return null;
+    const frame = viewport.getBoundingClientRect();
+    // A tab with no room to draw in (a hidden pane can say it is visible) shows nothing to point at.
+    if (frame.width < 1 || frame.height < 1) return null;
+    const boxOf = (element: Element): ViewBox => {
+      const r = element.getBoundingClientRect();
+      return { x: r.left - frame.left, y: r.top - frame.top, w: r.width, h: r.height };
+    };
+    const nameOf = (id: string) => shown.find((item) => item.id === id)?.name;
+    const markOf = (id: string) => marksRef.current.find((m) => m.id === id);
+    // A registry note or section with a change in progress is drawn as its mark's words.
+    const changed = (kind: BoardKind, id: string) => marksRef.current.find((m) => m.kind === kind && m.target === id);
+    const noteText = (id: string) => changed("note", id)?.text ?? notes.find((n) => n.id === id)?.text;
+    const selected: ViewInput["selected"] = { items: [], notes: [], sections: [], images: 0 };
+    for (const key of selectionKeys()) {
+      const at = key.indexOf(":");
+      const [type, id] = [key.slice(0, at), key.slice(at + 1)];
+      const mark = type === "mark" ? markOf(id) : undefined;
+      if (type === "item" && nameOf(id)) selected.items.push({ id, name: nameOf(id)! });
+      else if (type === "image") selected.images++;
+      else if (type === "note" && noteText(id) !== undefined) selected.notes.push({ id, text: noteText(id)! });
+      else if (type === "section") {
+        const title = changed("section", id)?.text ?? sections.find((s) => s.id === id)?.title;
+        if (title !== undefined) selected.sections.push({ id, title });
+      } else if (mark?.kind === "note") selected.notes.push({ text: mark.text });
+      else if (mark?.kind === "section") selected.sections.push({ title: mark.text });
+    }
+    const cards = [...(worldRef.current?.querySelectorAll<HTMLElement>(".canvas-note-card") ?? [])];
+    const onBoard = cards.flatMap((card) => {
+      const mark = card.dataset.boardGhost ? markOf(card.dataset.boardGhost) : undefined;
+      const id = card.dataset.boardId ?? mark?.target;
+      const text = mark ? mark.text : id ? noteText(id) : undefined;
+      // A draft with no words yet is not something to point at.
+      return text?.trim() ? [{ id, text, box: boxOf(card) }] : [];
+    });
+    const frames = [...(worldRef.current?.querySelectorAll<HTMLElement>(".canvas-section") ?? [])];
+    const sectionsDrawn = frames.flatMap((element) => {
+      const mark = element.dataset.boardGhost ? markOf(element.dataset.boardGhost) : undefined;
+      const id = element.dataset.boardId ?? mark?.target;
+      const title = mark ? mark.text : id ? (changed("section", id)?.text ?? sections.find((s) => s.id === id)?.title) : undefined;
+      // A frame still waiting for its title groups nothing the person can name.
+      return title?.trim() ? [{ id, title, box: boxOf(element.querySelector(".canvas-section-frame") ?? element) }] : [];
+    });
+    return {
+      size: { w: frame.width, h: frame.height },
+      items: shown.flatMap((item) => {
+        const element = elements.current.get(item.id);
+        return element ? [{ id: item.id, name: item.name, box: boxOf(element), screen: screenOfItem(item) }] : [];
+      }),
+      notes: onBoard,
+      sections: sectionsDrawn,
+      selected,
+      lastUsed: frontId && nameOf(frontId) ? { id: frontId, name: nameOf(frontId)! } : undefined,
+      flow: flowItem && {
+        id: flowItem.id,
+        name: flowItem.name,
+        count: screensOf(flowItem).length,
+        screen: screenOfItem(flowItem) ?? { index: 0, count: 1, path: flowItem.path ?? "" },
+      },
+    };
+  });
+  viewMoved.current = reportView;
+  // Anything else the description is made of; the view settling is told through writeLayout.
+  useEffect(reportView, [reportView, multi, selected, frontId, flowId, routes, shown, positions, sizes, notes, sections, marks]);
+
   /** From the flow view: the item, on the canvas, at the screen pressed. */
   const openScreen = useCallback(
     (index: number) => {
