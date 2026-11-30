@@ -1005,28 +1005,21 @@ html[data-canvas-alt] .canvas-frame-root * {
 .canvas-area[data-still] {
   animation: none;
 }
-/* Ask agent about several selected items: a small bar drawn like an item's actions, just above
-   the selection's top-right corner, one size at any zoom. Hidden while anything is dragged. */
-.canvas-selection-anchor {
+/* Ask agent about several selected items: a small bar drawn like an item's actions, in screen space and
+   one size at any zoom. Canvas.tsx places it (placeSelectionBar): centred above the selection,
+   kept on screen, hidden ("away") when none of the selection is in view. Hidden while anything
+   is dragged. */
+.canvas-selection-actions {
   position: absolute;
   inset-block-start: 0;
   inset-inline-start: 0;
   z-index: 6;
-  inline-size: 0;
-  block-size: 0;
-}
-.canvas-selection-actions {
-  position: absolute;
-  inset-block-end: 0;
-  inset-inline-end: 0;
   display: inline-flex;
   padding: 2px;
   border: 1px solid var(--canvas-border-color);
   border-radius: var(--canvas-radius-m);
   background: var(--canvas-surface-color);
   box-shadow: var(--canvas-shadow-raised);
-  transform: scale(var(--canvas-unzoom, 1)) translateY(-8px);
-  transform-origin: 100% 100%;
   white-space: nowrap;
   font-family: var(--canvas-font, system-ui, -apple-system, "Segoe UI", sans-serif);
   animation: canvas-fade-in var(--canvas-fast) var(--canvas-ease);
@@ -1038,8 +1031,13 @@ html[data-canvas-alt] .canvas-frame-root * {
   color: var(--canvas-text-color);
   font-size: 13px;
 }
-.canvas-viewport[data-gesture] .canvas-selection-anchor {
+.canvas-selection-actions[data-away],
+.canvas-viewport[data-gesture] .canvas-selection-actions {
   visibility: hidden;
+}
+/* One Ask for a selection: the bar's. A selected item keeps its other actions. */
+.canvas-viewport[data-selection-ask] .canvas-item[data-selected] [data-action="ask"] {
+  display: none;
 }
 .canvas-preview-wrap {
   position: relative;
@@ -1064,6 +1062,16 @@ html[data-canvas-alt] .canvas-frame-root * {
 .canvas-section-pins > .canvas-pin {
   left: calc(var(--section-tab-w, 0px) * var(--canvas-unzoom, 1)) !important;
   top: calc(var(--section-tab-h, 0px) * -1 * var(--canvas-unzoom, 1)) !important;
+}
+/* Notes about a board note, and the outlines of notes on several that include one: a layer
+   above notes (z-index 2), at the note's place and its drawn size (set by Canvas.tsx). The pin
+   points at the note's top-left corner from above, so it never covers the words. */
+.canvas-note-pins {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  z-index: 3;
+  pointer-events: none;
 }
 /* Anchored at the point that was clicked; --canvas-unzoom (set with the
    camera) keeps pins and the open annotation one size on screen. */

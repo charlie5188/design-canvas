@@ -18,13 +18,18 @@ type CameraBoard = {
   viewportRef: { readonly current: HTMLElement | null };
   /** Writes the layout to this browser with the camera given. What is in the layout is the board's. */
   writeLayout: (camera: Camera) => void;
+  /**
+   * Runs after each paint: for chrome in screen space that follows something on the
+   * canvas (the Ask bar over a selection), placed without a React render per frame.
+   */
+  afterPaint?: { readonly current: () => void };
 };
 
 /**
  * `frame` and `saveTimer` are given out as they are: the board's event handlers stop a
  * pending paint, and write a queued save at once, when the page is left.
  */
-export function useCamera({ initial, worldRef, pickRef, zoomLabelRef, viewportRef, writeLayout }: CameraBoard) {
+export function useCamera({ initial, worldRef, pickRef, zoomLabelRef, viewportRef, writeLayout, afterPaint }: CameraBoard) {
   const camera = useRef<Camera>(initial ?? DEFAULT_CAMERA);
   const frame = useRef(0);
   // Puts the camera on the page: the world's place and size, and the zoom label.
@@ -50,6 +55,7 @@ export function useCamera({ initial, worldRef, pickRef, zoomLabelRef, viewportRe
     if (label instanceof Text) {
       if (label.data !== zoomText) label.data = zoomText;
     } else if (zoomLabelRef.current) zoomLabelRef.current.textContent = zoomText;
+    afterPaint?.current();
   }, []);
   const render = useCallback(() => {
     if (frame.current) return;

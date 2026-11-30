@@ -1784,11 +1784,25 @@ test('⌘/Ctrl + click selects several items too, and Ask agent above them is on
     await b.locator('.canvas-name').click({ modifiers: ['ControlOrMeta'] })
     await expect(page.locator('.canvas-item[data-selected]')).toHaveCount(2)
     await expect(ask).toHaveAccessibleName('Ask agent about the 2 selected items')
-    // It sits just above the selection's top-right corner.
+    // It sits centred just above the selection.
     const bar = (await ask.boundingBox())!
-    const right = (await c.locator('.canvas-preview').boundingBox())!
-    expect(Math.abs(bar.x + bar.width - (right.x + right.width))).toBeLessThan(8)
-    expect(bar.y + bar.height).toBeLessThanOrEqual((await c.boundingBox())!.y)
+    const left = (await b.boundingBox())!
+    const right = (await c.boundingBox())!
+    expect(Math.abs(bar.x + bar.width / 2 - (left.x + right.x + right.width) / 2)).toBeLessThan(4)
+    expect(bar.y + bar.height).toBeLessThanOrEqual(Math.min(left.y, right.y))
+    // Panned so the selection's top is above the window, it stays on screen under the top bar.
+    const topBar = (await page.locator('.canvas-toolbar[data-place="top"]').boundingBox())!
+    // Over empty canvas, so the wheel pans the canvas and no preview scrolls.
+    await page.mouse.move(20, 650)
+    await page.mouse.wheel(0, left.y + 120)
+    await expect.poll(async () => (await b.boundingBox())!.y).toBeLessThan(0)
+    await expect.poll(async () => (await ask.boundingBox())?.y ?? -1).toBeGreaterThanOrEqual(topBar.y + topBar.height)
+    await expect(ask).toBeVisible()
+    // With none of the selection in view it hides; panned back, it returns.
+    await page.mouse.wheel(0, 4000)
+    await expect(ask).toBeHidden()
+    await page.mouse.wheel(0, -4000 - left.y - 120)
+    await expect(ask).toBeVisible()
     await ask.click()
     const note = page.getByRole('dialog', { name: 'Ask agent about 2 items in reading order: Version B (id b), Version C (id c)' })
     await expect(note).toBeVisible()
@@ -1829,6 +1843,78 @@ test('⌘/Ctrl + click selects several items too, and Ask agent above them is on
     await expect(page.locator('.canvas-item[data-canvas-item="d"]')).toBeVisible()
     await expect(page.locator('.canvas-pin')).toHaveCount(0)
     await expect(c.locator('.canvas-area[data-linked]')).toHaveCount(0)
+    expect(errors).toEqual([])
+  } finally {
+    await restoreRegistry(page, original)
+  }
+})
+
+test('Ask agent asks about a sticky note with the tool: a click on one, a box across a note and an item', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  const original = readFileSync(REGISTRY, 'utf8')
+  try {
+    const errors = collectErrors(page)
+    await withBoard(page, original)
+    const example = page.locator('.canvas-item[data-canvas-item="example"]')
+    const second = page.locator('.canvas-item[data-canvas-item="second"]')
+    const why = page.locator('.canvas-note-card[data-board-id="why"]')
+    const ask = page.locator('.canvas-selection-ask')
+    // A note is selected to move or edit it: no Ask over it. Notes are asked about with the tool.
+    await why.click()
+    await expect(why).toHaveAttribute('data-selected', 'true')
+    await expect(ask).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    // With Ask agent chosen, a click on a note asks about its words.
+    await page.getByRole('button', { name: 'Ask agent', exact: true }).click()
+    await why.click()
+    const alone = page.getByRole('dialog', { name: 'Ask agent about Board note “Why A” (id why)' })
+    await expect(alone).toBeVisible()
+    // No new-version choice and no quick requests: it is about the note's words.
+    await expect(alone.getByRole('checkbox')).toHaveCount(0)
+    await expect(alone.getByRole('group', { name: 'Quick requests' })).toHaveCount(0)
+    await expect(page.locator('.canvas-note-pins[data-note="why"] .canvas-pin')).toHaveCount(1)
+    await alone.getByRole('textbox').fill('Translate into Japanese')
+    await alone.getByRole('textbox').press('Enter')
+    // A box across an item and a note: one note on both, its pin on the item and the note
+    // outlined, in place by default.
+    const eb = (await example.boundingBox())!
+    const wb = (await why.boundingBox())!
+    await page.mouse.move(eb.x - 30, eb.y - 30)
+    await page.mouse.down()
+    await page.mouse.move(wb.x + wb.width + 10, wb.y + wb.height + 10, { steps: 6 })
+    await page.mouse.up()
+    const mixed = page.getByRole('dialog', { name: 'Ask agent about 1 item and 1 board note in reading order: Example · replace me (id example), board note “Why A” (id why)' })
+    await expect(mixed).toBeVisible()
+    await expect(example.locator('.canvas-pin')).toHaveCount(1)
+    await expect(page.locator('.canvas-note-pins[data-note="why"] .canvas-area[data-linked][data-open]')).toHaveCount(1)
+    await expect(mixed.getByRole('checkbox')).not.toBeChecked()
+    await expect(mixed.getByRole('group', { name: 'Quick requests' })).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    // A click on the note again opens the note that waits on it.
+    await why.click()
+    await expect(alone.getByRole('textbox')).toHaveValue('Translate into Japanese')
+    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: 'Interact', exact: true }).click()
+    // The bar over selected items asks about the items only, with a note in the selection too,
+    // and the item's own Ask is not shown while the bar asks about all of them.
+    await example.locator('.canvas-name').click()
+    await second.locator('.canvas-name').click({ modifiers: ['Shift'] })
+    await why.click({ modifiers: ['Shift'] })
+    await expect(ask).toHaveAccessibleName('Ask agent about the 2 selected items')
+    await example.hover()
+    await expect(example.locator('[data-action="ask"]')).toBeHidden()
+    await ask.click()
+    await expect(page.getByRole('dialog', { name: 'Ask agent about 2 items in reading order: Example · replace me (id example), Second (id second)' })).toBeVisible()
+    await page.keyboard.press('Escape')
+    // The message names the note by its words and id.
+    await page.getByRole('button', { name: 'Copy 1 for agent' }).click()
+    const text = await page.evaluate(() => navigator.clipboard.readText())
+    expect(text).toContain('1. Board note “Why A” (id why)\n   Translate into Japanese\n   (note ')
+    // Sent, it leaves once the note's words change.
+    await expect(page.locator('.canvas-note-pins[data-note="why"] .canvas-pin-bubble[data-sent]')).toHaveCount(1)
+    writeFileSync(REGISTRY, readFileSync(REGISTRY, 'utf8').replace('text: "Why A"', 'text: "なぜ A か"'))
+    await expect(why).toContainText('なぜ A か')
+    await expect(page.locator('.canvas-note-pins[data-note="why"] .canvas-pin')).toHaveCount(0)
     expect(errors).toEqual([])
   } finally {
     await restoreRegistry(page, original)

@@ -134,8 +134,17 @@ export const labels = {
   /** The Ask button over a selection of items: the tool's own words, since it stands alone there. */
   askSelection: "Ask agent",
   askSelectionName: (n: number) => `Ask agent about the ${n} selected items`,
-  /** What a note on several items is about, in the message: each item as `sectionItem` writes it, in reading order. */
-  itemsRef: (items: string[]) => `${items.length} items in reading order: ${items.join(", ")}`,
+  /**
+   * What a note on several is about, in the message: each item as `sectionItem` writes it and
+   * each board note as `noteItem` does, in reading order. Without board notes it reads as it
+   * always has, "3 items in reading order: …".
+   */
+  itemsRef: (entries: string[], items = entries.length, notes = 0) =>
+    `${[items && `${items} item${items === 1 ? "" : "s"}`, notes && `${notes} board note${notes === 1 ? "" : "s"}`].filter(Boolean).join(" and ")} in reading order: ${entries.join(", ")}`,
+  /** A board note in a note's reference: its words (shortened) and its id in `notes`. */
+  noteItem: (text: string, id: string) => `board note “${text}” (id ${id})`,
+  /** A note on one board note. */
+  noteRefAlone: (note: string) => note.charAt(0).toUpperCase() + note.slice(1),
   // The flow view (FlowView.tsx).
   screens: (n: number) => `${n} screen${n === 1 ? "" : "s"}`,
   showFlow: (name: string, n: number, states = 0) =>
@@ -212,7 +221,7 @@ export const labels = {
   annotate: "Ask agent",
   annotateHint: "Ask agent (A)",
   annotateModeOn:
-    "Ask-agent mode. Click an element, drag across an area, or click an item's name or a section's title for all of it, then ask for a change or ask a question. Double-click a text to rewrite it. Press Escape to finish.",
+    "Ask-agent mode. Click an element, drag across an area, click an item's name or a section's title for all of it, or click a note for its words, then ask for a change or ask a question. Double-click a text to rewrite it. Press Escape to finish.",
   /** The note a text edited in place becomes. Empty `after`: the person deleted the words. */
   textChange: (before: string, after: string) =>
     after ? `Change the text from “${before}” to “${after}”` : `Remove the text “${before}”`,
@@ -239,6 +248,7 @@ export const labels = {
   sentNote: "Sent. Clears when this item changes; edit it to send again.",
   sentNoteVersion: "Sent. Clears when its new version appears; edit it to send again.",
   sentNoteSection: "Sent. Clears when the agent adds or removes an item; edit it to send again.",
+  sentNoteBoard: "Sent. Clears when the note's words change; edit it to send again.",
   queuedNote: "Queued. The agent gets it when it's free; edit it to take it back.",
   newVersion: "Apply to a new version",
   /** The note a planned card's Build button sends for its item. The skill tells the agent what it means. */

@@ -169,12 +169,15 @@ export function NoteView({
   hidden,
   interactive,
   selected,
+  working = false,
   handlers,
 }: {
   note: CanvasNote;
   hidden: boolean;
   interactive: boolean;
   selected: boolean;
+  /** The agent is working on a note sent about this one (Ask agent on a board note). */
+  working?: boolean;
   handlers: BoardHandlers;
 }) {
   if (hidden) return null;
@@ -188,15 +191,18 @@ export function NoteView({
       data-board-id={note.id}
       data-selected={selected || undefined}
       data-interactive={interactive || undefined}
+      data-working={working || undefined}
       tabIndex={interactive ? 0 : undefined}
       data-tip={interactive ? labels.boardEditHint : undefined}
       style={{ transform: place(note.x, note.y), inlineSize: note.width ?? NOTE_WIDTH, minBlockSize: note.height }}
       onPointerDown={(event) => interactive && handlers.move(event, ref)}
       onKeyDown={(event) => interactive && onKey(event, ref, handlers)}
     >
+      {working && <WorkingTag />}
       <div className="canvas-note-body">
         <NoteText text={note.text} />
       </div>
+      <WorkingBeam on={working} />
       {interactive && <Border refer={ref} handlers={handlers} />}
       {interactive && selected && <Handles refer={ref} handlers={handlers} />}
     </div>
