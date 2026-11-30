@@ -3017,7 +3017,7 @@ test("an item's actions sit at its top right: Ask with quick requests, Pick, and
   }
 })
 
-test('full screen shows an item over the canvas, steps through the others, shares the one shown, and Escape goes back', async ({ page, baseURL }) => {
+test('full screen shows an item over the canvas, goes to the others from its list, shares the one shown, and Escape goes back', async ({ page, baseURL }) => {
   const original = readFileSync(REGISTRY, 'utf8')
   const seen = () => spawnSync('bash', [VIEW, baseURL!], { encoding: 'utf8' }).stdout
   try {
@@ -3044,25 +3044,27 @@ test('full screen shows an item over the canvas, steps through the others, share
     expect(Math.round(bar.width)).toBe(page.viewportSize()!.width)
     expect(box.y).toBeGreaterThan(bar.y + bar.height)
     await expect(page.locator('.canvas-viewport')).toHaveAttribute('inert', '')
-    // Back has focus, so the keys work at once.
+    // Back has focus, so Escape works at once.
     await expect(view.getByRole('button', { name: 'Back to the canvas (Esc)' })).toBeFocused()
     // The agent reads that the person sees this one item, so "this one" in the chat is it.
     await expect.poll(seen).toContain('Full screen is open over the canvas: the person sees only Version B (id b)')
+    // ← and → are the prototype's: they never change the item, also before it was pressed.
     await page.keyboard.press('ArrowRight')
-    await expect(page.getByRole('dialog', { name: 'Version C, full screen' })).toBeVisible()
-    await expect.poll(seen).toContain('the person sees only Version C (id c)')
-    await expect(view.locator('iframe')).toHaveAttribute('src', /item=c&in=page/)
-    // At the end → does nothing.
-    await page.keyboard.press('ArrowRight')
-    await expect(page.getByRole('dialog', { name: 'Version C, full screen' })).toBeVisible()
-    // The name opens the list of every item in the order ← and → follow, the one shown marked
-    // and focused; a choice shows that item and closes the list.
-    await view.getByRole('button', { name: 'Version C: show another item' }).click()
+    await page.keyboard.press('ArrowLeft')
+    await expect(page.getByRole('dialog', { name: 'Version B, full screen' })).toBeVisible()
+    // The name opens the list of every item, the one shown marked and focused; a choice shows
+    // that item and closes the list.
+    await view.getByRole('button', { name: 'Version B: show another item' }).click()
     const list = view.getByRole('group', { name: 'Items on the canvas' })
     await expect(list.getByRole('button')).toHaveText(['Example · replace me', 'Version B', 'Version C'])
-    await expect(list.getByRole('button', { name: 'Version C' })).toHaveAttribute('aria-current', 'true')
-    await expect(list.getByRole('button', { name: 'Version C' })).toBeFocused()
+    await expect(list.getByRole('button', { name: 'Version B' })).toHaveAttribute('aria-current', 'true')
+    await expect(list.getByRole('button', { name: 'Version B' })).toBeFocused()
+    await list.getByRole('button', { name: 'Version C' }).click()
+    await expect(page.getByRole('dialog', { name: 'Version C, full screen' })).toBeVisible()
+    await expect(view.locator('iframe')).toHaveAttribute('src', /item=c&in=page/)
+    await expect.poll(seen).toContain('the person sees only Version C (id c)')
     // Escape closes the list, not full screen.
+    await view.getByRole('button', { name: 'Version C: show another item' }).click()
     await page.keyboard.press('Escape')
     await expect(list).toHaveCount(0)
     await expect(view).toBeVisible()

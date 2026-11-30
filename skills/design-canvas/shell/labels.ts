@@ -89,7 +89,7 @@ export const labels = {
   fullScreenHint: "Full screen",
   fullScreenOf: (name: string) => `${name}, full screen`,
   chooseItem: (name: string) => `${name}: show another item`,
-  chooseItemHint: "All items (← →)",
+  chooseItemHint: "All items",
   allItems: "Items on the canvas",
   copied: "Copied",
   copiedText: (text: string) => `Copied: ${text}`,

@@ -10,7 +10,8 @@
 // The item's name opens a list of every item, grouped by the sections the person made, so they
 // go straight to the one they want (ItemPicker). It replaced Previous and Next with "5 / 7": a
 // number did not say which item came next, and the canvas's order was not one a person could
-// guess. ← and → still step down the same list, now that the list shows its order.
+// guess. ← and → step through nothing: they belong to the prototype. Before the person presses
+// into it, focus is on the bar, and a → meant for a carousel in the item swapped the whole item.
 //
 // One bar across the top, fixed, like a browser's or a prototype viewer's: where this is at its
 // start, the view's actions at its end, where Share is on the canvas. Everything under it is the
@@ -23,8 +24,8 @@
 // middle at its real size, with a frame. One as wide as the screen or wider (a desktop page) fills
 // its width edge to edge, scaled down to fit if needed and never up, with no frame, as the page
 // would fill a browser window; it scrolls when it is taller.
-// While focus is inside the item, keys are the item's own; Escape, ←, and → work again after a
-// press outside it, as in the trash.
+// While focus is inside the item, keys are the item's own; Escape works again after a press
+// outside it, as in the trash.
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { frameSource, fromThisCanvas, readFrameMessage } from "./bridge";
 import { noticeOf } from "./FrameHost";
@@ -86,7 +87,7 @@ function ItemPicker({ item, groups, onPick }: { item: CanvasItem; groups: ItemGr
           role="group"
           aria-label={labels.allItems}
           onKeyDown={(event) => {
-            // The list's own keys: not the view's Escape (close full screen) or ← and → (step).
+            // The list's own keys: not the view's Escape, which closes full screen.
             if (event.key === "Escape") {
               event.preventDefault();
               event.stopPropagation();
@@ -96,7 +97,7 @@ function ItemPicker({ item, groups, onPick }: { item: CanvasItem; groups: ItemGr
               const entries = [...(listRef.current?.querySelectorAll<HTMLElement>("button") ?? [])];
               const at = entries.indexOf(document.activeElement as HTMLElement);
               entries[(at + (event.key === "ArrowDown" ? 1 : -1) + entries.length) % entries.length]?.focus();
-            } else if (event.key === "ArrowLeft" || event.key === "ArrowRight") event.stopPropagation();
+            }
           }}
         >
           {groups.map((group, index) => (
@@ -139,7 +140,7 @@ export function FullScreen({
   share,
 }: {
   item: CanvasItem;
-  /** Every item on the canvas, grouped by section, in the order the list shows and ← and → follow. */
+  /** Every item on the canvas, grouped by section, in the order the list shows them. */
   groups: ItemGroup[];
   /** The screen the item starts at: the one it shows on the canvas. */
   screen?: string;
@@ -154,14 +155,7 @@ export function FullScreen({
   const backRef = useRef<HTMLButtonElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLIFrameElement>(null);
-  const order = groups.flatMap((group) => group.items);
-  const index = order.findIndex((entry) => entry.id === item.id);
-  const step = (by: number) => {
-    const next = order[index + by];
-    if (next) onStep(next);
-  };
-
-  // Keys work from the start, without a press into the view first.
+  // Escape works from the start, without a press into the view first.
   useEffect(() => backRef.current?.focus({ preventScroll: true }), []);
   // The canvas under it takes no focus: Tab never lands on a control out of sight, where Escape
   // would go to the canvas. Its notices and the share panel open over this view, so they stay.
@@ -213,7 +207,7 @@ export function FullScreen({
       role="dialog"
       aria-modal="true"
       aria-label={name}
-      // A press on the empty space around the item takes focus back from it, so the keys work again.
+      // A press on the empty space around the item takes focus back from it, so Escape works again.
       tabIndex={-1}
       onKeyDown={(event) => {
         if (event.target instanceof Element && event.target.closest("input, select, textarea, [contenteditable]")) return;
@@ -221,11 +215,6 @@ export function FullScreen({
           event.preventDefault();
           event.stopPropagation();
           onClose();
-          return;
-        }
-        if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
-          event.preventDefault();
-          step(event.key === "ArrowLeft" ? -1 : 1);
         }
       }}
     >

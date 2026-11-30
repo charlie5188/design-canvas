@@ -3515,7 +3515,7 @@ function CanvasBoard({
   // right), where a titled section reads as one block: its items come together under its title,
   // in their own rows. An item belongs to the smallest section holding its centre. Items in no
   // section that come one after another share an untitled group, so the list keeps the order of
-  // the board: items laid out under a section come after it. ← and → go down this same list.
+  // the board: items laid out under a section come after it.
   const fullGroups = useMemo(() => {
     if (!fullItem) return [];
     const titled = sections.filter((section) => section.title.trim());
