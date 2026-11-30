@@ -26,8 +26,14 @@ out="${2:-$dir/shared/$name-$(date +%Y-%m-%d).html}"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
-# From the canvas folder, npx finds the app's own Vite.
-(cd "$dir" && DESIGN_CANVAS_SHARE_DIR="$tmp" npx --no-install vite build --config canvas/share.config.mts) ||
+# From the app folder, where the canvas's dev server runs too (the kit's run
+# command), so npx finds the app's own Vite and the app's build config sees the
+# same working folder. An app's PostCSS config can name its plugins from
+# process.cwd(); from the canvas folder those paths missed and the build failed.
+app="$(dirname "$dir")"
+while [[ "$app" != "/" && ! -f "$app/package.json" ]]; do app="$(dirname "$app")"; done
+[[ -f "$app/package.json" ]] || app="$dir"
+(cd "$app" && DESIGN_CANVAS_SHARE_DIR="$tmp" npx --no-install vite build --config "$dir/canvas/share.config.mts") ||
   die "the build failed. Fix the errors above, which a plain vite build of the canvas shows too, then share again."
 [[ -f "$tmp/index.html" ]] || die "the build made no index.html; check the canvas's vite config"
 mkdir -p "$(dirname "$out")"
