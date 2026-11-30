@@ -2,11 +2,11 @@
 
 Goal: one real app component renders on the canvas exactly as it does in the app, before you add more items. Work through the list in order and stop at the first thing that is wrong. Keep every fix inside the canvas folder; ask before changing the app or adding a dependency.
 
-## 1. Global styles
+## 1. Global styles and the root element
 
-The installer imports the first global stylesheet it finds. Apps often have more: a reset, font faces, a theme file. Import each in `providers.tsx`, in the same order as the app's entry or root layout. CSS Modules and component-level imports work as they are.
+The installer imports the first global stylesheet it finds. Apps often import more in their entry or root layout: a reset, font faces, a theme file, and stylesheets from packages, such as a component library's or design system's CSS bundle. Import every stylesheet the entry or root layout imports, the packages' too, in `providers.tsx`, in the same order. A missing package stylesheet is easy to overlook: its components still render, with the wrong spacing, colors, or fonts. CSS Modules and component-level imports work as they are.
 
-Previews inherit the app's base text color and font from `<body>`, as they do in the app; the canvas chrome sets its own. The canvas does not use the app's root layout or `index.html`, so styles those put on `<body>`, such as a class that sets the text color, are missing. Set them on `body` in `theme.css`.
+Previews inherit the app's base text color and font from `<body>`, as they do in the app; the canvas chrome sets its own. The canvas does not use the app's root layout or `index.html`, so the classes and attributes those set on `<html>` and `<body>` are missing: a class that sets the text color or a font, `dir`, a `data-*` attribute the styles select on. Copy each one that styles depend on to the same element in the canvas's `index.html` and `frame.html`, with the value the app renders, or set a class's styles on `body` in `theme.css`. Leave the theme's class or attribute to `canvas-theme.ts` (see "Themes").
 
 ## 2. Tailwind
 
@@ -22,15 +22,19 @@ Aliases come from `paths` in `tsconfig.app.json`, `tsconfig.json`, or `jsconfig.
 
 ## 4. Providers
 
-Wrap previews in `providers.tsx` with what the components read, using safe, local values:
+Wrap previews in `providers.tsx` with what the components read, using safe, local values. When the root layout composes its providers in a component the app owns or exports, use that component instead of rebuilding the stack, and stub only the providers in it that reach outside, such as a data client or analytics: through its props, or by aliasing the module the client comes from to a mock in `mocks/`.
 
 - Theme and design-system providers, with the app's default props.
-- i18n: the app's real message files for one locale, or a small synthetic set.
+- i18n: the message catalog the app serves at runtime, for one locale. When the app merges several catalogs (its own and a package's, say), save the merged result in the canvas folder, with a comment at its top that says how to make it again.
 - Data clients such as React Query: a fresh client with retries off, filled with `setQueryData` or `initialData`. No network.
 - Router context, feature flags, and the current user: fixed synthetic values.
 - Analytics, tag managers, chat widgets, and error reporting: leave them out, or pass a no-op client.
 
 Never connect a preview to a real backend. If a component fetches on mount, render the presentational component below it with props, or mock the request in the item.
+
+## 4a. App frame
+
+Most screens sit inside the app's frame: its navigation, top bar, or side rail, from the root layout or a section's layout. Make it a part of the canvas: `app-frame.tsx` beside `providers.tsx`, which renders the app's own layout component around `children`, with its data stubbed as above (the current user, counts, flags). A page-level item wraps its screen in it, so it starts inside the real frame instead of without one, and needs `viewport: true` (see "Real viewport" in `SKILL.md`). Leave its links as they are (see "Flows and paths" in `SKILL.md`).
 
 ## 5. Environment variables
 
@@ -105,13 +109,13 @@ Files in the app's `public/` folder are served from `/`, as in the app. Imported
 
 - Typecheck: `npx tsc --noEmit -p design-canvas/<name>/tsconfig.json`.
 - The app's own checks still pass: its type check, lint, or build (`next build`). If they read the canvas folder, ask the user to leave it out (the installer says how).
-- The console shows no errors, and one item matches the app side by side. Compare it as "Match the current product first" in `SKILL.md` says. A difference in type, color, or spacing usually means a step above is not done yet, most often fonts or global styles.
+- The console shows no errors, and one item matches the app side by side. Compare it as "Match the current product first" in `SKILL.md` says. A difference in type, color, or spacing usually means a step above is not done yet, most often fonts or global styles, a package's stylesheet among them.
 
 ## Save the fit as a private kit
 
 When a project will get many canvases, for example one per worktree, save the fitted setup so the next install needs no fitting:
 
-1. Copy the fitted canvas folder, without `canvas/`, `registry.tsx` content, and `items/`, to `~/.agents/design-canvas-kits/<kit>/`.
+1. Copy the fitted canvas folder, without `canvas/`, `registry.tsx` content, and `items/`, to `~/.agents/design-canvas-kits/<kit>/`. Check that it holds the whole fit: every stylesheet import in the app's order, the root element's classes and attributes in `index.html` and `frame.html`, the app's own providers, the message catalog and how to make it again, and `app-frame.tsx`.
 2. Put `__CANVAS_NAME__`, `__CANVAS_TITLE__`, and `__APP_DIR__` back where the installer replaces them.
 3. Add a `kit.env`:
    - `KIT_LABEL`: a short name for the project.
