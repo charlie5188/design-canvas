@@ -79,6 +79,7 @@ import {
   describeElement,
   editText,
   isEditable,
+  mainAxis,
   nestedCanScroll,
   pendingOf,
   pickElement,
@@ -87,6 +88,7 @@ import {
   type TextEdit,
   textTarget,
   TYPING,
+  wheelGesture,
   wheelPixels,
 } from "./dom";
 import { AnnotateIcon, CopyIcon, EraserIcon, HandIcon, InspectIcon, MoonIcon, NoteIcon, SectionIcon, SelectIcon, SendIcon, SunIcon } from "./icons";
@@ -4130,11 +4132,30 @@ function CanvasBoard({
       else setCamera({ ...camera.current, x: camera.current.x - dx, y: camera.current.y - dy });
     };
 
+    // A wheel gesture stays with the scroll area or the canvas it started on (see wheelGesture).
+    // While the canvas has one, frames let the pointer through: a frame panned under the pointer
+    // would otherwise get the rest of the gesture, and scroll instead of panning.
+    const wheel = wheelGesture();
+    let wheelTimer = 0;
+    const holdWheel = () => {
+      if (!viewport.hasAttribute("data-wheel")) viewport.setAttribute("data-wheel", "");
+      window.clearTimeout(wheelTimer);
+      wheelTimer = window.setTimeout(() => viewport.removeAttribute("data-wheel"), wheel.gap);
+    };
+
     const onWheel = (event: WheelEvent) => {
       const { dx, dy } = wheelPixels(event, viewport.clientHeight);
       // Trackpad pinch arrives as a ctrl-modified wheel.
       const zoom = event.ctrlKey || event.metaKey;
-      if (!zoom && nestedCanScroll(event.target, viewport, dx, dy)) return;
+      if (!zoom) {
+        const main = mainAxis(dx, dy);
+        if (wheel.take(() => nestedCanScroll(event.target, viewport, main.dx, main.dy)) === "scroll") {
+          // A scroll area at its end keeps the rest of its gesture: nothing moves.
+          if (!nestedCanScroll(event.target, viewport, dx, dy)) event.preventDefault();
+          return;
+        }
+        holdWheel();
+      }
       event.preventDefault();
       const point = local(event.clientX, event.clientY);
       wheelAt(dx, dy, point.x, point.y, zoom);
@@ -4639,6 +4660,10 @@ function CanvasBoard({
         const rect = frameElement.getBoundingClientRect();
         const z = camera.current.z;
         const point = local(rect.left + message.x * z, rect.top + message.y * z);
+        if (!message.zoom) {
+          wheel.hold();
+          holdWheel();
+        }
         wheelAt(message.dx, message.dy, point.x, point.y, message.zoom);
       } else if (message.type === "space") {
         if (message.down) armSpace();
@@ -4768,6 +4793,8 @@ function CanvasBoard({
       document.removeEventListener("visibilitychange", onVisibility);
       html.style.overscrollBehaviorX = previous.html;
       document.body.style.overscrollBehaviorX = previous.body;
+      window.clearTimeout(wheelTimer);
+      viewport.removeAttribute("data-wheel");
       cancelAnimationFrame(frame.current);
       frame.current = 0;
       if (saveTimer.current) flushSave();
