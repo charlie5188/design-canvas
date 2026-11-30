@@ -21,6 +21,12 @@
 // request about all of them: the same change to each, or one new item made from
 // them (Combine). So it waits like a section's note when it asks for new items,
 // and otherwise until any of its items renders differently.
+//
+// A note can also be about the canvas's own sticky notes (noteKey): to rewrite,
+// translate, or fill one in, alone or with the items it explains. A board note
+// is never the pin's holder while an item is in the set, so a set with items
+// keeps its item's pin and version choice; the notes in it are outlined, and
+// their text counts as part of what the request waits on.
 
 import { MAX_REPLY } from "./channel.ts";
 import { frameLayers, renderedHtml } from "./dom";
@@ -33,7 +39,7 @@ const MAX_THREAD = 20;
 
 export type Annotation = {
   id: string;
-  /** The item's id, or sectionKey(id) for a note on a whole section. */
+  /** The item's id, sectionKey(id) for a note on a whole section, or noteKey(id) for one on a board note. */
   itemId: string;
   /** Pin point in the item's preview, in unscaled canvas units: an area's top-left corner. */
   x: number;
@@ -84,8 +90,9 @@ export type Annotation = {
    */
   thread?: ThreadMessage[];
   /**
-   * The other items a note on several items is about, in reading order after
-   * `itemId` (the first, which holds the pin). Absent for a note on one thing.
+   * The other things a note on several is about, in reading order after
+   * `itemId` (the one holding the pin): item ids, and noteKey(id) for board
+   * notes. Absent for a note on one thing.
    */
   also?: string[];
 };
@@ -109,6 +116,20 @@ export const sectionKey = (id: string) => SECTION + id;
 /** The section an annotation is on, or null for one on an item. */
 export const sectionOf = ({ itemId }: { itemId: string }) =>
   itemId.startsWith(SECTION) ? itemId.slice(SECTION.length) : null;
+
+// A note on a board note (the canvas's sticky notes) asks for new words in it:
+// rewrite, translate, or write it out. Its pin sits on the note's top-left
+// corner and it has no "new version" choice. The key is the one the selection
+// uses for that note, "note:<id>", so a selected note is its own target.
+const NOTE = "note:";
+export const noteKey = (id: string) => NOTE + id;
+/** The board note an annotation target names, or null. */
+export const noteOf = (target: string | { itemId: string }) => {
+  const key = typeof target === "string" ? target : target.itemId;
+  return key.startsWith(NOTE) ? key.slice(NOTE.length) : null;
+};
+/** On a section or a board note: something on the board, not an item's preview. */
+export const onBoard = (a: { itemId: string }) => sectionOf(a) !== null || noteOf(a) !== null;
 
 let counter = 0;
 export const newAnnotationId = () => `c${Date.now().toString(36)}${(counter++).toString(36)}`;

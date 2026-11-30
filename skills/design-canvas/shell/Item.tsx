@@ -482,7 +482,14 @@ export function CanvasItemView({
               </button>
             )}
             {onAsk && (
-              <button type="button" className="canvas-item-action" aria-label={labels.askItem(item.name)} data-tip={labels.askItemHint} onClick={() => onAsk(item)}>
+              <button
+                type="button"
+                className="canvas-item-action"
+                data-action="ask"
+                aria-label={labels.askItem(item.name)}
+                data-tip={labels.askItemHint}
+                onClick={() => onAsk(item)}
+              >
                 <AnnotateIcon />
               </button>
             )}

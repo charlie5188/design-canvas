@@ -1,6 +1,6 @@
 // An annotation as drawn on its item: the numbered pin, and the open note with its thread.
 import { createContext, useContext, useLayoutEffect, useRef, useState } from "react";
-import { type Annotation, sectionOf, type ThreadMessage } from "./annotations";
+import { type Annotation, noteOf, onBoard, sectionOf, type ThreadMessage } from "./annotations";
 import { QueuedIcon, ReplyIcon, SendIcon, SentIcon, TrashIcon } from "./icons";
 import { labels } from "./labels";
 
@@ -100,8 +100,11 @@ export function AnnotationCard({ annotation, handlers, done }: { annotation: Ann
     done();
   };
   const onSection = sectionOf(annotation) !== null;
+  const onNote = noteOf(annotation) !== null;
   // A whole item's note covers the item and is named by the item alone; an area's name says more.
-  const wholeItem = !onSection && !!annotation.w && !annotation.ref.includes(" › ");
+  // A set with board notes in it has no quick requests: they are about items, and the usual ask
+  // there is the notes' words, which the person says.
+  const wholeItem = !onBoard(annotation) && !!annotation.w && !annotation.ref.includes(" › ") && !annotation.also?.some((target) => noteOf(target) !== null);
   // A note on several items offers what is asked of a set: Combine, then the one-item requests for each.
   const quickAsks = annotation.also?.length ? labels.quickAsksMany : labels.quickAsks;
   return (
@@ -153,7 +156,7 @@ export function AnnotationCard({ annotation, handlers, done }: { annotation: Ann
       )}
       {annotation.sent && !answered && (
         <span className="canvas-annotation-sent">
-          {onSection ? labels.sentNoteSection : annotation.version ? labels.sentNoteVersion : labels.sentNote}
+          {onSection ? labels.sentNoteSection : onNote ? labels.sentNoteBoard : annotation.version ? labels.sentNoteVersion : labels.sentNote}
         </span>
       )}
       {annotation.queued && <span className="canvas-annotation-sent">{labels.queuedNote}</span>}
@@ -194,7 +197,7 @@ export function AnnotationCard({ annotation, handlers, done }: { annotation: Ann
       />
       {/* Checked: the agent keeps this item and adds a new version beside it. A section has no one original to keep.
           While the agent's reply is the last turn there are no new words yet for the choice to apply to. */}
-      {!onSection && !answered && (
+      {!onSection && !onNote && !answered && (
         <label className="canvas-annotation-version">
           <input
             type="checkbox"

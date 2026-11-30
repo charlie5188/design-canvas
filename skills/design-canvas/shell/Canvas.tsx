@@ -52,7 +52,7 @@ import { FrameHost } from "./FrameHost";
 import { useFresh } from "./fresh";
 import { CanvasMenu } from "./Help";
 import { ZoomMenu } from "./Zoom";
-import { type AnnotationHandlers, AnnotationPin, SendContext } from "./AnnotationView";
+import { type AnnotationHandlers, AnnotationLink, AnnotationPin, SendContext } from "./AnnotationView";
 import {
   type Annotation,
   fingerprintItem,
@@ -61,6 +61,9 @@ import {
   loadAnnotations,
   MAX_REF,
   newAnnotationId,
+  noteKey,
+  noteOf,
+  onBoard,
   placeOf,
   saveAnnotations,
   sectionKey,
@@ -173,6 +176,11 @@ const SECTION_MIN_H = 60;
  * registry note, which gets a mark once it actually moves.
  */
 type CarriedNote = { id: string; ghost: boolean; x: number; y: number };
+/**
+ * Something Ask agent over a selection is about: an item, or a board note in the registry.
+ * `target` is what the annotation names, the item's id or the note's key (noteKey).
+ */
+type Askable = { target: string; item?: CanvasItem; note?: CanvasNote; x: number; y: number; w: number; h: number };
 /** Where an image is and how large, in canvas units. */
 type ImageBox = { x: number; y: number; w: number; h: number };
 const IMAGE_CORNERS = ["nw", "ne", "sw", "se"] as const;
@@ -396,8 +404,11 @@ function CanvasBoard({
   const { ids: trash, idsRef: trashRef, kept: trashKept, times: trashTimes } = trashList;
   const shown = useMemo(() => items.filter((item) => !trash.includes(item.id)), [items, trash]);
   const shownIds = useMemo(() => new Set(shown.map((item) => item.id)), [shown]);
-  // What an annotation can be on: a shown item, or a section (sectionKey).
-  const targetIds = useMemo(() => new Set([...shownIds, ...sections.map((s) => sectionKey(s.id))]), [shownIds, sections]);
+  // What an annotation can be on: a shown item, a section (sectionKey), or a board note (noteKey).
+  const targetIds = useMemo(
+    () => new Set([...shownIds, ...sections.map((s) => sectionKey(s.id)), ...notes.map((n) => noteKey(n.id))]),
+    [notes, shownIds, sections],
+  );
   /** The order sections are drawn in: larger first, so one inside another is never hidden behind it. */
   const sectionsByArea = useMemo(() => [...sections].sort((a, b) => b.width * b.height - a.width * a.height), [sections]);
   const { toast, setToast, toastTimer, liveRef, announce, copyReference, notify } = useNotices();
@@ -429,6 +440,8 @@ function CanvasBoard({
       }),
     [storageKey, theme],
   );
+  // Chrome in screen space that follows the canvas (the Ask bar over a selection) places itself after each paint.
+  const afterPaint = useRef<() => void>(() => {});
   const { camera, frame, saveTimer, render, glide, flushSave, queueSave, setCamera, flyTo } = useCamera({
     initial: saved.camera,
     worldRef,
@@ -436,6 +449,7 @@ function CanvasBoard({
     zoomLabelRef,
     viewportRef,
     writeLayout,
+    afterPaint,
   });
 
   useOpeningChecks(items, notify);
@@ -458,7 +472,7 @@ function CanvasBoard({
   // so switching elements never loses typing.
   // A shared file has no annotation tools, so it neither shows nor stores any.
   const [annotations, setAnnotations] = useState<Annotation[]>(() =>
-    shared ? [] : loadAnnotations(storageKey, new Set([...ids, ...sections.map((s) => sectionKey(s.id))])),
+    shared ? [] : loadAnnotations(storageKey, new Set([...ids, ...sections.map((s) => sectionKey(s.id)), ...notes.map((n) => noteKey(n.id))])),
   );
   const annotationsRef = useRef(annotations);
   const inspectRecords = useRef(new Map<string, InspectRecord>());
@@ -519,17 +533,47 @@ function CanvasBoard({
     (itemId: string) => `v|${items.filter((item) => item.from === itemId).length}`,
     [items],
   );
+  /** A board note's words as the registry has them: what the agent changes when asked about it. */
+  const printOfNote = useCallback(
+    (id: string) => {
+      const note = notes.find((n) => n.id === id);
+      return note && `n|${shortHash(note.text)}`;
+    },
+    [notes],
+  );
+  /** What a target renders now: an item's print, or a board note's words. */
+  const printOfTarget = useCallback(
+    (target: string) => {
+      const note = noteOf(target);
+      return note === null ? printOf(target) : printOfNote(note);
+    },
+    [printOf, printOfNote],
+  );
   /**
    * What a note on several items renders now, as one print: it changed once any of them
    * did. Tagged with the theme like an item's own print; undefined while one is not rendered.
+   * Also for a note on board notes alone, whose print is their words.
    */
   const printOfMany = useCallback(
     (a: Annotation) => {
-      const prints = [a.itemId, ...(a.also ?? [])].map(printOf);
+      const prints = [a.itemId, ...(a.also ?? [])].map(printOfTarget);
       if (prints.some((print) => !print)) return undefined;
       return `${theme?.get() ?? ""}|${shortHash(prints.join("\u0000"))}`;
     },
-    [printOf, theme],
+    [printOfTarget, theme],
+  );
+  /**
+   * A note on several that asks for new versions waits on the count of items, as a section's
+   * does. Board notes among them count too, by their words: asking for "a new version, and say
+   * why in this note" is done once either changes. Without board notes it is the count alone,
+   * as it always was, so a note sent before keeps its print.
+   */
+  const printOfVersions = useCallback(
+    (a: Annotation) => {
+      const written = [a.itemId, ...(a.also ?? [])].filter((target) => noteOf(target) !== null).map(printOfTarget);
+      return `s|${items.length}${written.length ? `|${shortHash(written.join("\u0000"))}` : ""}`;
+    },
+    [items.length, printOfTarget],
   );
   /**
    * What a sent annotation waits on: its item's content, or its item's count of
@@ -541,14 +585,16 @@ function CanvasBoard({
    */
   const sentPrint = useCallback(
     (a: Annotation) =>
-      sectionOf(a) !== null || (a.also?.length && a.version)
+      sectionOf(a) !== null
         ? `s|${items.length}`
-        : a.also?.length
-          ? printOfMany(a)
-          : a.version
-            ? versionsOf(a.itemId)
-            : printOf(a.itemId),
-    [items.length, printOf, printOfMany, versionsOf],
+        : a.also?.length && a.version
+          ? printOfVersions(a)
+          : a.also?.length || noteOf(a) !== null
+            ? printOfMany(a)
+            : a.version
+              ? versionsOf(a.itemId)
+              : printOf(a.itemId),
+    [items.length, printOf, printOfMany, printOfVersions, versionsOf],
   );
   /** Each annotation on the item and its "new version" choice, for Escape. */
   const versionsBefore = useCallback(
@@ -594,7 +640,7 @@ function CanvasBoard({
       const opened = annotation.reply !== undefined && !annotation.seen ? { ...annotation, seen: true } : annotation;
       if (opened !== annotation) setAnnotations((prev) => prev.map((a) => (a.id === id ? opened : a)));
       setOpen({ id, original: opened, versions: versionsBefore(annotation.itemId) });
-      if (sectionOf(annotation) === null) setFrontId(annotation.itemId);
+      if (!onBoard(annotation)) setFrontId(annotation.itemId);
     },
     [closeAnnotation, setOpen, versionsBefore],
   );
@@ -616,7 +662,8 @@ function CanvasBoard({
       // `asked`: the note says itself which it is, as Start here, which changes the item in place.
       const unsent = annotationsRef.current.filter((a) => a.itemId === itemId && !a.sent && !a.queued && a.text.trim());
       const version = asked ?? (unsent.length ? !!unsent[unsent.length - 1]!.version : true);
-      const onSection = sectionOf({ itemId }) !== null;
+      // A section or a board note has no one original to keep, so no new-version choice.
+      const board = onBoard({ itemId });
       const annotation: Annotation = {
         id,
         itemId,
@@ -625,14 +672,14 @@ function CanvasBoard({
         ...(area ? { w: Math.round(area.w), h: Math.round(area.h) } : {}),
         ref,
         text: limitText(text),
-        ...(onSection ? {} : { version }),
+        ...(board ? {} : { version }),
         ...(also?.length ? { also } : {}),
       };
       const versions = versionsBefore(itemId);
       setAnnotations((prev) => [...prev, annotation]);
       // A note written for the person (a text edit) is still new: Escape removes it.
       setOpen({ id: annotation.id, original: { ...annotation, text: "" }, versions });
-      if (!onSection) setFrontId(itemId);
+      if (!board) setFrontId(itemId);
     },
     [closeAnnotation, setOpen, versionsBefore],
   );
@@ -669,9 +716,20 @@ function CanvasBoard({
   // A section's pin sits just right of its title tab, which stays one size on
   // screen. The tab's size is measured here; CSS turns it into canvas units at
   // the current zoom, so the pin follows the camera without a render.
+  // A board note's layer takes the note's drawn size, which follows its words.
   useLayoutEffect(() => {
     const world = worldRef.current;
     if (!world) return;
+    for (const layer of world.querySelectorAll<HTMLElement>(".canvas-note-pins[data-note]")) {
+      const id = layer.dataset.note ?? "";
+      const mark = marksRef.current.find((m) => m.kind === "note" && m.target === id);
+      const card = world.querySelector<HTMLElement>(
+        mark ? `[data-board-ghost="${CSS.escape(mark.id)}"]` : `.canvas-note-card[data-board-id="${CSS.escape(id)}"]`,
+      );
+      if (!card) continue;
+      layer.style.inlineSize = `${card.offsetWidth}px`;
+      layer.style.blockSize = `${card.offsetHeight}px`;
+    }
     for (const layer of world.querySelectorAll<HTMLElement>(".canvas-section-pins[data-section]")) {
       const id = layer.dataset.section ?? "";
       const mark = marksRef.current.find((m) => m.kind === "section" && m.target === id);
@@ -1584,7 +1642,7 @@ function CanvasBoard({
   useEffect(() => {
     if (!selected) return;
     const onDown = (event: PointerEvent) => {
-      if (event.target instanceof Element && event.target.closest(".canvas-note-card, .canvas-section-tab, .canvas-board-edge, .canvas-resize")) return;
+      if (event.target instanceof Element && event.target.closest(".canvas-note-card, .canvas-section-tab, .canvas-board-edge, .canvas-resize, .canvas-selection-actions")) return;
       if (event.target === viewportRef.current || event.target === worldRef.current) return;
       if (event.button === 1 || spaceArmed.current || zoomArmed.current) return;
       select(null);
@@ -1804,6 +1862,15 @@ function CanvasBoard({
         if (sections.some((s) => s.id === section) && a.sent !== sentPrint(a)) gone.push(a);
         continue;
       }
+      // On board notes alone: done once the agent wrote new words in any of them.
+      if (noteOf(a) !== null) {
+        const current = sentPrint(a);
+        if (!current || current === a.sent) continue;
+        // Its print carries the theme, as a note on several items does: a theme switch is not new words.
+        if (a.sent === "?" || a.sent.split("|")[0] !== current.split("|")[0]) reread.set(a.id, current);
+        else gone.push(a);
+        continue;
+      }
       if (!ids.has(a.itemId)) continue;
       if (a.also?.length && a.version) {
         if (a.sent !== sentPrint(a)) gone.push(a);
@@ -1831,7 +1898,7 @@ function CanvasBoard({
     if (!gone.length) return;
     // An item the agent changed in place says so until it has been seen.
     // A note on several items does not say which of them changed, so none is marked.
-    const changed = gone.filter((a) => !a.version && sectionOf(a) === null && !a.also?.length).map((a) => a.itemId);
+    const changed = gone.filter((a) => !a.version && !onBoard(a) && !a.also?.length).map((a) => a.itemId);
     if (changed.length) {
       setFresh((prev) => ({ ...prev, ...Object.fromEntries(changed.filter((id) => !prev[id]).map((id) => [id, "updated" as const])) }));
     }
@@ -2090,42 +2157,191 @@ function CanvasBoard({
     const keys = selectionKeys();
     chooseKeys(keys.includes(key) ? keys.filter((k) => k !== key) : [...keys, key]);
   };
-  /** The selected items in reading order, with their boxes; notes, sections, and images left out. */
-  const selectedItems = (keys: readonly string[] = multiRef.current) =>
+  /** A registry note's box as drawn now (its ghost's while it has a change), in canvas units. */
+  const noteBox = (id: string) => {
+    const note = notes.find((n) => n.id === id);
+    if (!note) return undefined;
+    const mark = marksRef.current.find((m) => m.kind === "note" && m.target === id);
+    const drawn = worldRef.current?.querySelector<HTMLElement>(
+      mark ? `[data-board-ghost="${CSS.escape(mark.id)}"]` : `.canvas-note-card[data-board-id="${CSS.escape(id)}"]`,
+    );
+    return {
+      x: mark?.x ?? note.x,
+      y: mark?.y ?? note.y,
+      w: drawn?.offsetWidth || (mark?.w ?? note.width ?? NOTE_WIDTH),
+      h: drawn?.offsetHeight || (mark?.h ?? note.height ?? 80),
+    };
+  };
+  /**
+   * What Ask agent can be about in a selection, in reading order with their boxes: items, and
+   * board notes that are in the registry (a new one is itself a request, not there yet to change).
+   * `target` is what an annotation names: the item's id, or the note's key. Sections and images
+   * are left out.
+   */
+  const askablesOf = (keys: readonly string[]) =>
     readingOrder(
-      keys.flatMap((key) => {
-        const item = key.startsWith("item:") ? shown.find((entry) => entry.id === key.slice(5)) : undefined;
-        const r = item && rectOf(item);
-        return item && r ? [{ item, x: r.x, y: r.y, w: r.w, h: r.h }] : [];
+      keys.flatMap((key): Askable[] => {
+        if (key.startsWith("item:")) {
+          const item = shown.find((entry) => entry.id === key.slice(5));
+          const r = item && rectOf(item);
+          return item && r ? [{ target: item.id, item, x: r.x, y: r.y, w: r.w, h: r.h }] : [];
+        }
+        const id = noteOf(key);
+        const note = id !== null && !removed.has(key) ? notes.find((n) => n.id === id) : undefined;
+        const box = note && noteBox(note.id);
+        return note && box ? [{ target: key, note, ...box }] : [];
       }),
     );
+  /** A board note as a note on several names it: its words, short, and its id. */
+  const noteRef = (note: CanvasNote) => {
+    const text = (marksRef.current.find((m) => m.kind === "note" && m.target === note.id)?.text ?? note.text).replace(/\s+/g, " ").trim();
+    return labels.noteItem(text.length > MAX_NOTE_QUOTE ? `${text.slice(0, MAX_NOTE_QUOTE - 1)}…` : text, note.id);
+  };
+  /** The selected items' keys: what the bar over a selection, and A, ask about. */
+  const selectedItemKeys = () => selectionKeys().filter((key) => key.startsWith("item:"));
+  /** Whether Ask agent over a set has something to ask about: two or more things, or one board note. */
+  const asksAbout = (chosen: { note?: CanvasNote }[]) => chosen.length > 1 || (chosen.length === 1 && !!chosen[0]!.note);
   /**
-   * Ask agent about the selected items: one note on all of them, for the same change to each
-   * or one new item made from them. Its pin is on the first in reading order and the others
-   * are outlined (AnnotationLink). The selection then lets go: the outlines show what the note
-   * covers, and a later A is the tool again. The same set asked about again opens its waiting note.
+   * Ask agent about a set: one note on all of it, for the same change to each or one new item
+   * made from the items, or new words in the board notes. Its pin is on the first item in
+   * reading order (a board note's only when no item is in the set) and the rest are outlined
+   * (AnnotationLink). The selection then lets go: the outlines show what the note covers, and a
+   * later A is the tool again. The same set asked about again opens its waiting note.
+   * Board notes come only from the Ask agent tool (a click on one, or a box across several): the
+   * bar over a selection and A ask about its items (selectedItemKeys), so selecting a note to move
+   * or edit it shows no Ask.
    */
-  const askSelection = (keys: readonly string[] = multiRef.current) => {
-    const chosen = selectedItems(keys);
-    if (chosen.length < 2) return false;
-    const [first, ...rest] = chosen.map((entry) => entry.item);
-    const also = rest.map((item) => item.id);
+  const askSelection = (keys: readonly string[] = selectedItemKeys()) => {
+    const chosen = askablesOf(keys);
+    if (!asksAbout(chosen)) return false;
+    const holder = chosen.find((entry) => entry.item) ?? chosen[0]!;
+    const also = chosen.filter((entry) => entry !== holder).map((entry) => entry.target);
     const same = (a: Annotation) =>
-      a.itemId === first!.id && a.also?.length === also.length && a.also.every((id) => also.includes(id)) && !a.sent && !a.queued;
-    setMulti([]);
+      a.itemId === holder.target &&
+      (a.also?.length ?? 0) === also.length &&
+      also.every((id) => a.also?.includes(id)) &&
+      !a.sent &&
+      !a.queued;
+    select(null);
     const waiting = annotationsRef.current.find(same);
     if (waiting) {
       openExisting(waiting.id);
       return true;
     }
-    const preview = elements.current.get(first!.id)?.querySelector<HTMLElement>("[data-canvas-preview]");
+    const written = chosen.filter((entry) => entry.note).length;
+    if (!holder.item) {
+      const ref = chosen.length === 1 ? labels.noteRefAlone(noteRef(holder.note!)) : labels.itemsRef(chosen.map((entry) => noteRef(entry.note!)), 0, written);
+      startAnnotation(holder.target, 0, 0, ref.length > MAX_REF ? `${ref.slice(0, MAX_REF - 1)}…` : ref, undefined, "", undefined, undefined, also);
+      return true;
+    }
+    const preview = elements.current.get(holder.item.id)?.querySelector<HTMLElement>("[data-canvas-preview]");
     if (!preview) return false;
-    const ref = labels.itemsRef(chosen.map(({ item }) => labels.sectionItem(item.name, item.id)));
-    startAnnotation(first!.id, 0, 0, ref.length > MAX_REF ? `${ref.slice(0, MAX_REF - 1)}…` : ref, { w: preview.offsetWidth, h: preview.offsetHeight }, "", undefined, undefined, also);
+    const ref = labels.itemsRef(
+      chosen.map((entry) => (entry.item ? labels.sectionItem(entry.item.name, entry.item.id) : noteRef(entry.note!))),
+      chosen.length - written,
+      written,
+    );
+    // With board notes in the set, the usual ask is new words in them, not new items: in place by default.
+    startAnnotation(
+      holder.item.id,
+      0,
+      0,
+      ref.length > MAX_REF ? `${ref.slice(0, MAX_REF - 1)}…` : ref,
+      { w: preview.offsetWidth, h: preview.offsetHeight },
+      "",
+      undefined,
+      written ? false : undefined,
+      also,
+    );
     return true;
   };
   const askSelectionRef = useRef(askSelection);
   askSelectionRef.current = askSelection;
+  // The Ask bar over two or more selected items. Not while Ask agent is chosen (a click there
+  // asks at once), nor while a note's words are being edited.
+  const selectionAskKeys = shared || annotating || openMark ? [] : selectedItemKeys();
+  const selectionAsk = (() => {
+    const items = selectionAskKeys.filter((key) => shownIds.has(key.slice(5))).length;
+    return items > 1 ? { items } : null;
+  })();
+  const selectionBarRef = useRef<HTMLSpanElement>(null);
+  /** The selection's box in canvas units, measured once per render; a pan only places the bar again. */
+  const selectionBounds = useRef<Bounds | null>(null);
+  /**
+   * The Ask bar sits centred above the selection, like a design tool's selection toolbar, and
+   * never leaves the screen: centred over the part of the selection in view, kept between the
+   * top bar (and the messages under it) and the tools bar, and stuck to the top of that room
+   * when the selection's top is above it. With none of the selection in view it hides; A still
+   * asks. It was fixed to the selection's top-right corner on the canvas, so a zoom or a pan
+   * took it off screen, and it sat where one item's own actions are.
+   */
+  const placeSelectionBar = () => {
+    const bar = selectionBarRef.current;
+    const viewport = viewportRef.current;
+    const b = selectionBounds.current;
+    if (!bar || !viewport) return;
+    if (!b) {
+      bar.setAttribute("data-away", "");
+      return;
+    }
+    const GAP = 8;
+    const EDGE = 12;
+    const { x, y, z } = camera.current;
+    const view = viewport.getBoundingClientRect();
+    const rectOfChrome = (selector: string) => {
+      const r = viewport.parentElement?.querySelector(selector)?.getBoundingClientRect();
+      return r && r.height > 0 ? r : undefined;
+    };
+    const top = rectOfChrome('.canvas-toolbar[data-place="top"]');
+    const messages = rectOfChrome(".canvas-messages");
+    const tools = rectOfChrome('.canvas-toolbar[data-place="tools"]');
+    const room = {
+      left: EDGE,
+      right: view.width - EDGE,
+      top: Math.max(EDGE, ...[top, messages].map((r) => (r ? r.bottom - view.top + GAP : 0))),
+      bottom: (tools ? tools.top - view.top : view.height) - GAP,
+    };
+    const box = { left: x + b.minX * z, top: y + b.minY * z, right: x + b.maxX * z, bottom: y + b.maxY * z };
+    const seen = {
+      left: Math.max(box.left, room.left),
+      right: Math.min(box.right, room.right),
+      top: Math.max(box.top, room.top),
+      bottom: Math.min(box.bottom, room.bottom),
+    };
+    if (seen.right <= seen.left || seen.bottom <= seen.top) {
+      bar.setAttribute("data-away", "");
+      return;
+    }
+    const w = bar.offsetWidth;
+    const h = bar.offsetHeight;
+    const left = Math.min(Math.max((seen.left + seen.right) / 2 - w / 2, room.left), room.right - w);
+    const place = Math.min(Math.max(box.top - GAP - h, room.top), room.bottom - h);
+    bar.style.transform = `translate(${Math.round(left)}px, ${Math.round(place)}px)`;
+    bar.removeAttribute("data-away");
+  };
+  afterPaint.current = placeSelectionBar;
+  useLayoutEffect(() => {
+    if (!selectionAsk) {
+      selectionBounds.current = null;
+      return;
+    }
+    let bounds: Bounds | null = null;
+    for (const { x, y, w, h } of askablesOf(selectionAskKeys)) {
+      bounds = bounds
+        ? { minX: Math.min(bounds.minX, x), minY: Math.min(bounds.minY, y), maxX: Math.max(bounds.maxX, x + w), maxY: Math.max(bounds.maxY, y + h) }
+        : { minX: x, minY: y, maxX: x + w, maxY: y + h };
+    }
+    selectionBounds.current = bounds;
+    placeSelectionBar();
+  });
+  // A window resize moves the room the bar has, without a paint.
+  const selectionAsking = !!selectionAsk;
+  useEffect(() => {
+    if (!selectionAsking) return;
+    const onResize = () => afterPaint.current();
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [selectionAsking]);
   /**
    * What moves with `primary` (the selected thing the person is dragging): the rest of the
    * selection, and what a selected section holds, each once. The dragged thing itself is
@@ -2463,12 +2679,12 @@ function CanvasBoard({
       // In annotate mode a click on a section's title is a note on the whole
       // section, as an item's name is for the item; a drag still moves it. A new
       // section, not in the registry yet, is itself a change waiting to apply.
-      const annotated =
-        annotatingRef.current && ref.kind === "section"
-          ? ref.ghost
-            ? marksRef.current.find((m) => m.id === ref.id)?.target
-            : ref.id
-          : undefined;
+      // The same for a note: a click asks about its words (rewrite, translate, write it out).
+      const annotated = annotatingRef.current
+        ? ref.ghost
+          ? marksRef.current.find((m) => m.id === ref.id)?.target
+          : ref.id
+        : undefined;
       // Shift + click adds it to the selection, or takes it out; it does not start a move.
       const ownKey = stableKey(ref);
       if (addsToSelection(event) && !annotated) {
@@ -2530,9 +2746,13 @@ function CanvasBoard({
           pruneUnchanged();
         },
         () => {
-          const section = annotated && sections.find((s) => s.id === annotated);
+          const section = annotated && ref.kind === "section" && sections.find((s) => s.id === annotated);
           if (section) {
             startAnnotation(sectionKey(section.id), 0, 0, labels.sectionRef(section.title));
+            return;
+          }
+          if (annotated && ref.kind === "note") {
+            askSelectionRef.current([noteKey(annotated)]);
             return;
           }
           if (group) select(ref);
@@ -3475,10 +3695,10 @@ function CanvasBoard({
   // drawn; with Shift it adds to what was selected. A press that never travels is the click
   // on empty canvas it always was. Not in a shared file (nothing there can move), and not
   // with Inspect chosen, where empty canvas still pans.
-  // With Ask agent chosen the same box asks about the items it touches, so the gesture means
-  // "these" in both tools: they light up as it is drawn, and on release one note opens on all
-  // of them (askSelection), or a whole-item note when it touched one. Notes, sections, and
-  // images are left out; there is nothing to add to, so Shift changes nothing here.
+  // With Ask agent chosen the same box asks about the items and board notes it touches, so the
+  // gesture means "these" in both tools: they light up as it is drawn, and on release one note
+  // opens on all of them (askSelection), or a whole-item note when it touched one item.
+  // Sections and images are left out; there is nothing to add to, so Shift changes nothing here.
   const marqueeRef = useRef<(event: PointerEvent) => boolean>(() => false);
   marqueeRef.current = (event) => {
     const viewport = viewportRef.current;
@@ -3503,7 +3723,7 @@ function CanvasBoard({
       Object.assign(box.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.right - r.left}px`, height: `${r.bottom - r.top}px` });
       box.hidden = false;
       const touched = selection.current.keysIn(r);
-      const keys = [...new Set([...base, ...(asking ? touched.filter((key) => key.startsWith("item:")) : touched)])];
+      const keys = [...new Set([...base, ...(asking ? touched.filter((key) => key.startsWith("item:") || noteOf(key) !== null) : touched)])];
       // Only a change is set: the canvas draws again for each one.
       if (keys.join("|") === last) return;
       last = keys.join("|");
@@ -3525,7 +3745,7 @@ function CanvasBoard({
       setAskBox({ keys: e.type === "pointerup" ? items : [], landed: true });
       window.clearTimeout(askBoxTimer.current);
       askBoxTimer.current = window.setTimeout(() => setAskBox({ keys: [] }), 400);
-      if (e.type === "pointerup" && items.length > 1 && askSelectionRef.current(items)) return;
+      if (e.type === "pointerup" && askSelectionRef.current(items)) return;
       const one = e.type === "pointerup" && items.length === 1 ? shown.find((item) => `item:${item.id}` === items[0]) : undefined;
       if (one) askItem(one);
     };
@@ -4106,7 +4326,7 @@ function CanvasBoard({
       }
       if (!shared && plain && canvasFocus && (event.key === "a" || event.key === "A") && !event.repeat) {
         event.preventDefault();
-        // With two or more items selected, A asks about them, as the button above them does.
+        // With two or more items selected, A asks about them, as the bar above them does.
         if (!annotatingRef.current && askSelectionRef.current()) return;
         chooseTool("annotate");
         if (annotatingRef.current && pointer.x >= 0) showPick(document.elementFromPoint(pointer.x, pointer.y));
@@ -4554,6 +4774,8 @@ function CanvasBoard({
       <div
         ref={viewportRef}
         className="canvas-viewport"
+        // Selected items keep their own actions, but not their own Ask: the bar asks about all of them.
+        data-selection-ask={selectionAsk ? "" : undefined}
         // biome-ignore lint/a11y/noNoninteractiveTabindex: the canvas takes keyboard camera controls.
         tabIndex={0}
         role="region"
@@ -4654,6 +4876,7 @@ function CanvasBoard({
               hidden={removed.has(`note:${note.id}`) || marks.some((m) => m.kind === "note" && m.target === note.id)}
               interactive={boardInteractive}
               selected={selected === `e:note:${note.id}` || multi.includes(`note:${note.id}`)}
+              working={working.has(noteKey(note.id))}
               handlers={boardHandlers}
             />
           ))}
@@ -4694,37 +4917,64 @@ function CanvasBoard({
               </div>
             );
           })}
-          {/* Ask agent about the selected items, above the selection's top-right corner, where a
-              single item keeps its own actions. Only for two or more items: one has its own Ask. */}
-          {!shared &&
-            !annotating &&
-            (() => {
-              const chosen = multi.flatMap((key) => {
-                const item = key.startsWith("item:") ? shown.find((entry) => entry.id === key.slice(5)) : undefined;
-                return item ? [item] : [];
-              });
-              const bounds = chosen.length > 1 ? boundsOf(chosen) : null;
-              if (!bounds) return null;
-              return (
-                <div className="canvas-selection-anchor" style={{ transform: `translate(${bounds.maxX}px, ${bounds.minY}px)` }}>
-                  <span className="canvas-selection-actions">
-                    <button
-                      type="button"
-                      className="canvas-item-action canvas-selection-ask"
-                      aria-label={labels.askSelectionName(chosen.length)}
-                      aria-keyshortcuts="A"
-                      onClick={() => askSelectionRef.current()}
-                    >
-                      <AnnotateIcon />
-                      {labels.askSelection}
-                    </button>
-                  </span>
-                </div>
-              );
-            })()}
+          {/* Notes about board notes, and the outlines of notes on several that include one: a layer
+              above the note at its place (its ghost's while it moves), sized to it each render
+              (useLayoutEffect below), so the pin's card is never under another note. */}
+          {notes.map((note) => {
+            const key = noteKey(note.id);
+            if (removed.has(key)) return null;
+            const own = visibleAnnotations.filter((a) => a.itemId === key);
+            const linked = visibleAnnotations.filter((a) => a.also?.includes(key));
+            const asking = askBox.keys.includes(key) ? (askBox.landed ? "landed" : "drawing") : undefined;
+            if (!own.length && !linked.length && asking !== "drawing") return null;
+            const mark = marks.find((m) => m.kind === "note" && m.target === note.id);
+            return (
+              <div
+                key={note.id}
+                className="canvas-note-pins"
+                data-note={note.id}
+                style={{ transform: `translate(${mark?.x ?? note.x}px, ${mark?.y ?? note.y}px)` }}
+              >
+                {asking === "drawing" && <AnnotationLink open sent={false} still />}
+                {[...linked, ...own].map((annotation) => (
+                  <AnnotationLink
+                    key={annotation.id}
+                    open={openAnnotation?.id === annotation.id}
+                    sent={!!(annotation.sent || annotation.queued)}
+                    still={!!asking}
+                  />
+                ))}
+                {own.map((annotation) => (
+                  <AnnotationPin
+                    key={annotation.id}
+                    annotation={annotation}
+                    number={annotation.sent || annotation.queued ? undefined : pending.indexOf(annotation) + 1}
+                    open={openAnnotation?.id === annotation.id}
+                    handlers={annotationHandlers}
+                    still={!!asking}
+                  />
+                ))}
+              </div>
+            );
+          })}
           <div ref={guideVRef} className="canvas-guide" data-guide="vertical" hidden aria-hidden="true" />
           <div ref={guideHRef} className="canvas-guide" data-guide="horizontal" hidden aria-hidden="true" />
         </div>
+        {/* Ask agent about two or more selected items: in screen space, placed by placeSelectionBar. */}
+        {selectionAsk && (
+          <span ref={selectionBarRef} className="canvas-selection-actions">
+            <button
+              type="button"
+              className="canvas-item-action canvas-selection-ask"
+              aria-label={labels.askSelectionName(selectionAsk.items)}
+              aria-keyshortcuts="A"
+              onClick={() => askSelectionRef.current()}
+            >
+              <AnnotateIcon />
+              {labels.askSelection}
+            </button>
+          </span>
+        )}
       </div>
       <div ref={pickRef} className="canvas-pick" hidden aria-hidden="true" />
       <div ref={drawRef} className="canvas-draw" hidden aria-hidden="true" />
