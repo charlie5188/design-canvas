@@ -79,7 +79,7 @@ The canvas tab is where the person looks, pans, and annotates. Leave its pan, zo
 
 ## 2. Fit the kit to the app
 
-Before adding items, make one real app component render. Work through `references/making-a-kit.md`: global styles, import aliases, providers, environment variables, framework-only modules, themes, and, when the app uses a design system (a package such as MUI or Chakra UI, or components copied into the app such as shadcn/ui), `design-system.ts` for the Inspect tool. Keep fixes in the canvas folder; ask before changing the app. When the installer says the app's own type check or lint covers the canvas folder (a Next.js app's `tsconfig.json` includes every file), ask the user to leave it out as the installer says: otherwise the app's own build and lint fail on the canvas's files.
+Before adding items, make one real app component render. Work through `references/making-a-kit.md`: global styles and the root element, import aliases, providers, the app frame, environment variables, framework-only modules, themes, and, when the app uses a design system (a package such as MUI or Chakra UI, or components copied into the app such as shadcn/ui), `design-system.ts` for the Inspect tool. Keep fixes in the canvas folder; ask before changing the app. When the installer says the app's own type check or lint covers the canvas folder (a Next.js app's `tsconfig.json` includes every file), ask the user to leave it out as the installer says: otherwise the app's own build and lint fail on the canvas's files.
 
 ## 3. Add content
 
@@ -118,13 +118,23 @@ Write each entry out by hand, in `registry`, `notes`, and `sections` alike. Its 
 
 ### Match the current product first
 
-Versions start from the item that shows the product as it is today. If that item looks different from the real app, every version has the same differences, and people judge the versions against a wrong base. So before you add versions, check each item that shows the current product:
+Versions start from the item that shows the product as it is today. If that item looks different from the real app, every version has the same differences, and people judge the versions against a wrong base. So build each item that shows the current product from the product's own code, and check it, before you add versions:
 
-- Render the screen's own component, with synthetic data through its props or the canvas providers. Compose it from smaller components only when it cannot render alone, and then say so in your reply.
-- Open that screen in the running app, and the item alone at `frame.html?item=<id>`, at the same width and theme. Compare screenshots of the two side by side: type, color, spacing, sizes, borders, icons, and layout. Differences that come only from the synthetic data do not count.
-- If the screen does not open without a sign-in, a backend, or secrets, do not work around that. Ask the person for a screenshot of the screen as it ships, and compare with it.
-- Fix each difference where it comes from: the kit (styles, fonts, providers, themes; see `references/making-a-kit.md`), `viewport`, or the item's props and data. Do not add styles to the item to copy the screenshot: that hides the cause, and the next item has the same difference.
-- Write the differences you cannot fix in one canvas note below the item, starting with "Differs from the app:" in the person's language, for example `Differs from the app: system font, not Inter`. Then nobody, the readers of the shared file included, takes a difference for a design choice. Place it as "Decision notes" places a note, and keep it up to date: change it when you fix one of the differences, and remove it when none is left. The versions made from the item have the same differences, so they need no note of their own.
+- **List its parts before you build it.** Trace the screen from where the app enters it: the route or page file, the screen component it renders, the layouts around that, then each region you can see, following the imports. Do not search for component names instead: that finds look-alikes and misses the frame around the screen. List every visible region (the app's frame and navigation, headers, lists, cards, inputs, side panels, toolbars) with the component and file that renders it, and mark each one real or rebuilt, with the reason:
+
+  ```text
+  Inbox · current, from app/inbox/page.tsx
+  - App navigation: AppShell, src/layouts/app-shell.tsx: real, layout with the session stubbed
+  - Message list: InboxList, src/inbox/list.tsx: real, screen
+  - Reply box: Composer, @acme/ui: rebuilt: not in the package's export map
+  ```
+
+  A reason such as "not exported" or "needs a backend" needs proof: the package's export map or public entry, or the error the import or render actually gave. Without proof, the region is real: render it. The list goes in your reply (see "Report"). Keep it up to date when regions change.
+- **Use the largest real unit.** In this order: the real screen; the real layout or shell, with its data boundaries stubbed (providers, hooks, ports, API clients); real parts composed in `items/`; a new component, only for a region nothing real can render. Stub data where the screen gets it, not by redrawing the UI that shows it. The list says which of these each region used.
+- **Open the real screen yourself.** When the app is not running, start it in the background with its own dev command (from its README or package scripts), open the screen in a tab of your own, and take a screenshot. If the app does not start, or the screen does not open without a sign-in, a backend, or secrets, do not work around that, and do not ask the person for a screenshot: build from the code, and say that it was not compared (below). Stop a server you started when you finish.
+- **Compare.** Open the item alone at `frame.html?item=<id>`, at the same width and theme as the app's screen. Compare the two side by side: type, color, spacing, sizes, borders, icons, and layout. Differences that come only from the synthetic data do not count.
+- Fix each difference where it comes from: the kit (styles, fonts, providers, themes, the app frame; see `references/making-a-kit.md`), `viewport`, or the item's props and data. Do not add styles to the item to copy the screenshot: that hides the cause, and the next item has the same difference.
+- Write the differences you cannot fix in one canvas note below the item, starting with "Differs from the app:" in the person's language, for example `Differs from the app: system font, not Inter`. Then nobody, the readers of the shared file included, takes a difference for a design choice. When there was nothing to compare with, the note says that instead, such as `Differs from the app: not compared, the screen needs a sign-in`, and so does your reply. Place it as "Decision notes" places a note, and keep it up to date: change it when you fix one of the differences, and remove it when none is left. The versions made from the item have the same differences, so they need no note of their own.
 - Check again after you change the kit, and when the person says an item looks different from the app.
 
 ### Flows and paths
@@ -211,9 +221,9 @@ Show new directions on the canvas as a plan before you build them: one card each
 
 ### Real viewport
 
-Set `viewport: true` when an item's layout depends on screen width: mobile or desktop previews, breakpoints, media queries, `window.innerWidth`, or responsive hooks. Those items render in their own frame, so breakpoints see the item's width. Without it, a 375px item on a desktop window still gets the desktop layout and nothing warns you.
+Set `viewport: true` when an item's layout depends on the screen's width or height: mobile or desktop previews, breakpoints, media queries, `window.innerWidth`, responsive hooks, and full-height app shells, sidebars, and panes sized with `100vh`, `100dvh`, `100svh`, or the like. Those items render in their own frame, so breakpoints and viewport units see the item's size. Without it, a 375px item on a desktop window still gets the desktop layout, a full-height shell takes the browser window's height instead of the item's, and nothing warns you. An item that shows a whole app screen depends on both, so give it `viewport: true` by default.
 
-Frames load a full page each, so use them only where width matters. Over a frame, wheel, trackpad pinch, Space + drag, Alt-click, and annotations work; middle-button pan and touch pinch do not reach the canvas. Menus and dialogs stay inside their frame.
+Frames load a full page each, so use them only where the screen's size matters. Over a frame, wheel, trackpad pinch, Space + drag, Alt-click, and annotations work; middle-button pan and touch pinch do not reach the canvas. Menus and dialogs stay inside their frame.
 
 ### References from the user
 
@@ -373,6 +383,8 @@ Set each listed item's `x` and `y` in the registry to the position shown. The ta
 - Typecheck the canvas when the app uses TypeScript, from the app folder: `npx tsc --noEmit -p design-canvas/<name>/tsconfig.json`. App type checks may include the canvas folder too.
 - Interact with what you changed, check `viewport` items at their real width, and switch themes when the app has them. An item you gave a `start` opens where its difference shows, also after Restart and a reload.
 - Each item that shows the current product matches the app, or a note below it lists what differs (see "Match the current product first").
+- Regions that should share a baseline line up: the first header rows of columns side by side have the same height and the same divider. Spacing and sizes come from the app's tokens or scale, not pixel values you picked.
+- When the person asks whether something is already in the product, read the code to answer. Open a deployed environment only when the code cannot tell.
 - The shell is already tested. Retest shell behavior only after changing the shell.
 - Only report a check as passed if you ran it.
 
@@ -410,7 +422,7 @@ Only when the user asks.
 
 ## Report
 
-End with: changed paths and new item names, each new version with its bet and what it gives up in a line, marking those built on a new component as needing engineering before they ship; checks run and results; for each item that shows the current product, what you compared it with and what still differs; what is not working or not tested; defaults you chose without asking.
+End with: changed paths and new item names, each new version with its bet and what it gives up in a line, marking those built on a new component as needing engineering before they ship; checks run and results; for each item that shows the current product, its list of parts, what you compared it with (or that nothing could be compared), and what still differs; what is not working or not tested; defaults you chose without asking.
 
 ## Report a problem with the skill
 
