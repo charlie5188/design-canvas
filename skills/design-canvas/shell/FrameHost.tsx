@@ -17,6 +17,7 @@ import {
   describeElement,
   editText,
   isEditable,
+  mainAxis,
   nestedCanScroll,
   pendingOf,
   pickElement,
@@ -24,6 +25,7 @@ import {
   showPending,
   type TextEdit,
   textTarget,
+  wheelGesture,
   wheelPixels,
 } from "./dom";
 import { labels } from "./labels";
@@ -219,11 +221,19 @@ export function FrameHost({
     const root = rootRef.current;
     if (!inCanvas || !root) return;
 
-    // Gestures the canvas owns are handed to the parent page.
+    // Gestures the canvas owns are handed to the parent page. A wheel gesture stays with the
+    // scroll area or the canvas it started on, as on the canvas page (see wheelGesture).
+    const wheel = wheelGesture();
     const onWheel = (event: WheelEvent) => {
       const { dx, dy } = wheelPixels(event, window.innerHeight);
       const zoom = event.ctrlKey || event.metaKey;
-      if (!zoom && nestedCanScroll(event.target, root, dx, dy)) return;
+      if (!zoom) {
+        const main = mainAxis(dx, dy);
+        if (wheel.take(() => nestedCanScroll(event.target, root, main.dx, main.dy)) === "scroll") {
+          if (!nestedCanScroll(event.target, root, dx, dy)) event.preventDefault();
+          return;
+        }
+      }
       event.preventDefault();
       postToCanvas({ type: "wheel", dx, dy, x: event.clientX, y: event.clientY, zoom });
     };

@@ -26,6 +26,43 @@ export function nestedCanScroll(target: EventTarget | null, stop: Element, dx: n
   return false;
 }
 
+/**
+ * Wheel events closer together than this are one gesture: a trackpad's glide after the fingers
+ * lift, or a mouse wheel turned on. A new gesture starts after a pause of this long.
+ */
+const WHEEL_GESTURE_GAP = 300;
+
+/**
+ * Who takes a wheel gesture: a scroll area in a preview, or the canvas. The first event decides,
+ * and the rest of the gesture stays with it, as browsers keep a scroll with the area it started
+ * in. So a list scrolled to its end stops there, glide and all, instead of moving the canvas, and
+ * a pan that brings a list under the pointer goes on panning. The next gesture, after a pause,
+ * pans the canvas from a list's end, as a page scrolls on from a box at its end.
+ */
+export function wheelGesture() {
+  let owner: "scroll" | "canvas" | null = null;
+  let last = Number.NEGATIVE_INFINITY;
+  return {
+    /** The owner of this event. `scrolls` says whether a scroll area under the pointer can take it. */
+    take(scrolls: () => boolean, now = performance.now()): "scroll" | "canvas" {
+      if (now - last > WHEEL_GESTURE_GAP) owner = null;
+      last = now;
+      owner ??= scrolls() ? "scroll" : "canvas";
+      return owner;
+    },
+    /** The canvas panned for a frame: the gesture is the canvas's, wherever the pointer is next. */
+    hold(now = performance.now()) {
+      owner = "canvas";
+      last = now;
+    },
+    /** How long the canvas holds a gesture after its last event. */
+    gap: WHEEL_GESTURE_GAP,
+  };
+}
+
+/** Only the main direction of a wheel event, so a slightly diagonal scroll is not sideways too. */
+export const mainAxis = (dx: number, dy: number) => (Math.abs(dx) > Math.abs(dy) ? { dx, dy: 0 } : { dx: 0, dy });
+
 /** Canvas chrome: the item titles, toolbar, notices, and trash. Never previews. */
 export const CHROME = ".canvas-item-head, .canvas-toolbar, .canvas-toast, .canvas-trash";
 

@@ -3600,6 +3600,102 @@ export function Example() {
   }
 })
 
+test('a wheel gesture stays with the list or the canvas it started on, in a frame too', async ({ page }) => {
+  const original = readFileSync(REGISTRY, 'utf8')
+  const example = readFileSync(EXAMPLE, 'utf8')
+  try {
+    const errors = collectErrors(page)
+    // A list that scrolls, on the canvas and in a frame.
+    writeFileSync(
+      EXAMPLE,
+      `export function Example() {
+  return (
+    <div data-list style={{ height: 170, overflowY: "auto" }}>
+      {Array.from({ length: 30 }, (_, i) => (
+        <p key={i} style={{ margin: 0, padding: "6px 12px" }}>Row {i + 1}</p>
+      ))}
+    </div>
+  );
+}
+`,
+    )
+    writeFileSync(
+      REGISTRY,
+      original.replace(
+        /\];\s*$/,
+        '  { id: "phone", name: "Phone", component: Example, x: 420, y: 0, width: 375, height: 180, viewport: true },\n];\n',
+      ),
+    )
+    await expect
+      .poll(async () => (await (await page.request.get('/registry.tsx')).text()).includes('id: "phone"'), { timeout: 15_000 })
+      .toBe(true)
+    await expect
+      .poll(async () => (await (await page.request.get('/items/Example.tsx')).text()).includes('data-list'), { timeout: 15_000 })
+      .toBe(true)
+    await page.goto('/')
+    const world = page.locator('.canvas-world')
+    const viewport = page.locator('.canvas-viewport')
+    const lists = {
+      inline: page.locator('.canvas-item[data-canvas-item="example"] [data-list]'),
+      frame: page.frameLocator('.canvas-item[data-canvas-item="phone"] iframe').locator('[data-list]'),
+    }
+    await expect(lists.frame).toContainText('Row 1')
+    await page.waitForTimeout(600)
+    const transform = () => world.evaluate((element) => getComputedStyle(element).transform)
+    // A trackpad's glide: events closer together than a pause.
+    const glide = async (dy: number, steps: number) => {
+      for (let i = 0; i < steps; i++) {
+        await page.mouse.wheel(0, dy)
+        await page.waitForTimeout(25)
+      }
+    }
+    for (const [where, list] of Object.entries(lists)) {
+      const top = () => list.evaluate((element) => element.scrollTop)
+      let box = (await list.boundingBox())!
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+      await page.mouse.wheel(0, 150)
+      await expect.poll(top, { message: where }).toBeGreaterThan(0)
+      await page.waitForTimeout(400)
+      // Scrolled back past its top in one gesture, the list stops there and the canvas stays.
+      const still = await transform()
+      await glide(-40, 16)
+      await expect.poll(top, { message: where }).toBe(0)
+      await page.waitForTimeout(100)
+      expect(await transform(), where).toBe(still)
+      // After a pause, the next gesture pans from the list's end.
+      await page.waitForTimeout(400)
+      await page.mouse.wheel(0, -300)
+      await expect.poll(transform, { message: where }).not.toBe(still)
+      await page.waitForTimeout(400)
+      // A pan that brings the list under the pointer goes on panning, and the list stays put.
+      box = (await list.boundingBox())!
+      const pointer = { x: box.x + box.width / 2, y: box.y - 60 }
+      await page.mouse.move(pointer.x, pointer.y)
+      const before = await transform()
+      await glide(20, 10)
+      expect(await top(), where).toBe(0)
+      expect(await transform(), where).not.toBe(before)
+      box = (await list.boundingBox())!
+      expect(pointer.y, where).toBeGreaterThan(box.y + 20)
+      expect(pointer.y, where).toBeLessThan(box.y + box.height - 20)
+      // The pan ended, the list under the pointer scrolls again.
+      await expect.poll(() => viewport.evaluate((element) => element.hasAttribute('data-wheel')), { message: where }).toBe(false)
+      await page.waitForTimeout(400)
+      await page.mouse.wheel(0, 60)
+      await expect.poll(top, { message: where }).toBeGreaterThan(0)
+      await page.waitForTimeout(400)
+    }
+    expect(errors).toEqual([])
+  } finally {
+    if (readFileSync(EXAMPLE, 'utf8') !== example) {
+      const updated = page.waitForEvent('console', { predicate: (m) => m.text().includes('hot updated'), timeout: 10_000 }).catch(() => {})
+      writeFileSync(EXAMPLE, example)
+      await updated
+    }
+    await restoreRegistry(page, original)
+  }
+})
+
 test('a pin stays on its element when its item is resized, in a frame too', async ({ page }) => {
   const original = readFileSync(REGISTRY, 'utf8')
   try {

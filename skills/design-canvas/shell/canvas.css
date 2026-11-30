@@ -465,7 +465,8 @@ body,
 /* While Space or Z is held or a gesture runs, frames let the canvas take the pointer. */
 .canvas-viewport[data-space="true"] .canvas-frame,
 .canvas-viewport[data-zoom] .canvas-frame,
-.canvas-viewport[data-gesture] .canvas-frame {
+.canvas-viewport[data-gesture] .canvas-frame,
+.canvas-viewport[data-wheel] .canvas-frame {
   pointer-events: none;
 }
 .canvas-viewport[data-space="true"] .canvas-preview,
