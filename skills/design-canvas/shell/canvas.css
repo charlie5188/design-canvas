@@ -1536,49 +1536,85 @@ html[data-canvas-alt] .canvas-frame-root * {
   font-weight: 600;
   overflow-wrap: anywhere;
 }
-/* A label column, then the field. */
-.canvas-share-row {
-  display: grid;
-  grid-template-columns: 56px minmax(0, 1fr);
-  align-items: center;
-  gap: 8px;
+/* What goes in the file: the whole canvas, its sections, and their items, to check. Scrolls
+   inside itself on a long canvas, so Download stays in view. */
+.canvas-share-tree {
+  display: flex;
+  flex-direction: column;
+  max-block-size: min(360px, calc(100vh - 260px));
+  margin-inline-start: -6px;
   padding-inline-end: 6px;
-}
-.canvas-share-label {
-  color: var(--canvas-subtle-color);
+  overflow-y: auto;
   font-size: 13px;
 }
-.canvas-share-select {
-  position: relative;
+.canvas-share-node,
+.canvas-share-line {
   display: flex;
   align-items: center;
+  gap: 6px;
+  min-block-size: 30px;
   min-inline-size: 0;
 }
-.canvas-share-select select {
-  appearance: none;
-  inline-size: 100%;
-  block-size: 30px;
-  padding: 0 28px 0 10px;
-  border: 0;
+.canvas-share-node {
+  padding-inline-end: 6px;
   border-radius: var(--canvas-radius-m);
+}
+.canvas-share-node:hover {
   background: var(--canvas-hover-color);
-  color: inherit;
-  font: inherit;
-  font-size: 13px;
-  text-overflow: ellipsis;
+}
+.canvas-share-node[data-level="1"] {
+  padding-inline-start: 14px;
+}
+.canvas-share-node[data-level="2"] {
+  padding-inline-start: 42px;
+}
+.canvas-share-line {
+  flex: 1;
+}
+label.canvas-share-node,
+.canvas-share-line {
   cursor: pointer;
 }
-.canvas-share-select select:focus-visible {
-  outline: 2px solid var(--canvas-focus-color);
-  outline-offset: 1px;
+.canvas-share-tree input {
+  flex: none;
+  margin: 0;
+  accent-color: var(--canvas-focus-color);
+  cursor: pointer;
 }
-.canvas-share-select svg {
-  position: absolute;
-  inset-inline-end: 8px;
+/* The fold arrow, or the same space where there is none, so the boxes line up. */
+.canvas-share-fold {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  inline-size: 18px;
+  block-size: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--canvas-radius-s);
+  background: none;
+  color: var(--canvas-subtle-color);
+}
+button.canvas-share-fold {
+  cursor: pointer;
+}
+button.canvas-share-fold:focus-visible {
+  outline: 2px solid var(--canvas-focus-color);
+}
+.canvas-share-fold svg {
   inline-size: 14px;
   block-size: 14px;
+}
+.canvas-share-name {
+  flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.canvas-share-count {
+  flex: none;
   color: var(--canvas-subtle-color);
-  pointer-events: none;
+  font-variant-numeric: tabular-nums;
 }
 .canvas-share-hint {
   margin: 0;

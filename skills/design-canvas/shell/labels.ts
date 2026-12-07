@@ -315,8 +315,13 @@ export const labels = {
     `Missing from the file: ${missing.slice(0, 2).join(", ")}${missing.length > 2 ? ` and ${missing.length - 2} more` : ""}`,
   /** The share panel, before the download. */
   shareTitle: "Share as a file",
-  shareScope: "Share",
+  shareScope: "What goes in the file",
   shareWhole: "Whole canvas",
+  /** In a shared file's name, when it holds some of the canvas but not one whole section or one item. */
+  shareSelection: "Selection",
+  shareOf: (n: number, total: number) => `${n} of ${total}`,
+  shareFold: (section: string) => `Hide the items in ${section}`,
+  shareUnfold: (section: string) => `Show the items in ${section}`,
   shareCount: (n: number) => `${n} ${n === 1 ? "item" : "items"}`,
   shareHint: "Opens in any browser. Drag it into Figma or Notion to embed it.",
   shareDownload: "Download",
