@@ -3075,7 +3075,8 @@ test('full screen shows an item over the canvas, goes to the others from its lis
     // Share offers the item shown first, and the file holds only it.
     await view.getByRole('button', { name: 'Share as an HTML file' }).click()
     const panel = page.getByRole('dialog', { name: 'Share as a file' })
-    await expect(panel.locator('select')).toHaveValue('item:example')
+    await expect(panel.getByRole('checkbox', { name: 'Example · replace me' })).toBeChecked()
+    await expect(panel.getByRole('checkbox', { name: 'Whole canvas' })).not.toBeChecked()
     const sent = page.waitForRequest((request) => request.url().includes('/__design-canvas/share'))
     const download = page.waitForEvent('download')
     await panel.getByRole('button', { name: 'Download' }).click()
@@ -4009,7 +4010,21 @@ test('a shared file works from disk, frames included, without the agent tools', 
     .replace('import { Example } from "./items/Example";', 'import { Example } from "./items/Example";\nimport { Logo } from "./items/Logo";')
     .replace(/\];\s*$/, '  { id: "logo", name: "Logo", component: Logo, x: 800, y: 0, width: 200, height: 120 },\n];\n')
   expect(withLogo).toContain('component: Logo')
-  writeFileSync(`${copy}/registry.tsx`, withLogo)
+  // And an item that names one large file twice, as a library that loads its WebAssembly
+  // by fetch or from disk does. The file must go inside the shared file once, not twice.
+  const withBig = withLogo
+    .replace('import { Logo } from "./items/Logo";', 'import { Logo } from "./items/Logo";\nimport { Big } from "./items/Big";')
+    .replace(/\];\s*$/, '  { id: "big", name: "Big", component: Big, x: 1100, y: 0, width: 200, height: 120 },\n];\n')
+  writeFileSync(`${copy}/registry.tsx`, withBig)
+  writeFileSync(`${copy}/items/big.bin`, Buffer.alloc(100_000, 7))
+  writeFileSync(
+    `${copy}/items/Big.tsx`,
+    'const one = new URL("./big.bin", import.meta.url).href;\n' +
+      'const two = new URL("./big.bin", import.meta.url).href;\n' +
+      'export function Big() {\n' +
+      '  return <p>{one === two && one.startsWith("data:") && one.length > 100000 ? "Big file ok" : "Big file missing"}</p>;\n' +
+      '}\n',
+  )
   writeFileSync(
     `${copy}/items/Logo.tsx`,
     'const withBase = (path: string) => {\n' +
@@ -4032,7 +4047,10 @@ test('a shared file works from disk, frames included, without the agent tools', 
     const shared = spawnSync('bash', [SHARE, copy, file], { encoding: 'utf8' })
     expect(shared.status, shared.stderr).toBe(0)
     const url = pathToFileURL(file).href
+    // The large file is inside once, and the item still reads it by both names.
+    expect(readFileSync(file, 'utf8').split('data:application/octet-stream').length - 1).toBe(1)
     await page.goto(url)
+    await expect(page.locator('.canvas-item[data-canvas-item="big"]')).toContainText('Big file ok')
     const example = page.locator('.canvas-item[data-canvas-item="example"]')
     await expect(example).toContainText('Canvas is ready')
     await expect(example.locator('h2')).toHaveCSS('color', APP_TEXT)
@@ -4174,8 +4192,11 @@ test('Share can share one section: the rest is not in the file at all', async ({
     await expect(page.locator('.canvas-item[data-canvas-item="example"]')).toContainText('Canvas is ready')
     await page.getByRole('button', { name: 'Share as an HTML file' }).click()
     const panel = page.getByRole('dialog', { name: 'Share as a file' })
-    await expect(panel.locator('select option')).toHaveText(['Whole canvas · 1 item', 'Corner · 0 items'])
-    await panel.locator('select').selectOption({ label: 'Corner · 0 items' })
+    // A tree to check: the whole canvas, then the item and the section in reading order.
+    await expect(panel.getByRole('checkbox')).toHaveCount(3)
+    await expect(panel.locator('.canvas-share-name')).toHaveText(['Whole canvas', 'Example · replace me', 'Corner'])
+    await panel.getByRole('checkbox', { name: 'Example · replace me' }).uncheck()
+    await expect(panel.getByRole('checkbox', { name: 'Whole canvas' })).toHaveJSProperty('indeterminate', true)
     const download = page.waitForEvent('download')
     await panel.getByRole('button', { name: 'Download' }).click()
     const file = await download
@@ -4184,6 +4205,58 @@ test('Share can share one section: the rest is not in the file at all', async ({
     expect(html).toContain('Only this corner')
     // The example item's own words are not in the file, not only hidden.
     expect(html).not.toContain('Canvas is ready')
+    expect(errors).toEqual([])
+  } finally {
+    await restoreRegistry(page, original)
+  }
+})
+
+test('Share checks what is selected: two sections go in one file, and the rest is not in it', async ({ page }) => {
+  const original = readFileSync(REGISTRY, 'utf8')
+  try {
+    const errors = collectErrors(page)
+    writeFileSync(
+      REGISTRY,
+      original
+        .replace(
+          'export const notes: CanvasNote[] = [];',
+          'export const notes: CanvasNote[] = [\n  { id: "a-note", text: "In section A", x: 1050, y: 1050 },\n  { id: "b-note", text: "In section B", x: 1650, y: 1050 },\n  { id: "c-note", text: "In section C", x: 2250, y: 1050 },\n];',
+        )
+        .replace(
+          'export const sections: CanvasSection[] = [];',
+          'export const sections: CanvasSection[] = [\n  { id: "a", title: "A", x: 1000, y: 1000, width: 500, height: 300 },\n  { id: "b", title: "B", x: 1600, y: 1000, width: 500, height: 300 },\n  { id: "c", title: "C", x: 2200, y: 1000, width: 500, height: 300 },\n];',
+        ),
+    )
+    await expect.poll(async () => (await (await page.request.get('/registry.tsx')).text()).includes('In section C')).toBe(true)
+    await page.goto('/')
+    await expect(page.locator('.canvas-item[data-canvas-item="example"]')).toContainText('Canvas is ready')
+    await zoomControl(page, 'Fit all')
+    await page.locator('.canvas-section[data-board-id="a"] .canvas-section-tab').click()
+    await page.locator('.canvas-section[data-board-id="b"] .canvas-section-tab').click({ modifiers: ['Shift'] })
+    await page.getByRole('button', { name: 'Share as an HTML file' }).click()
+    const panel = page.getByRole('dialog', { name: 'Share as a file' })
+    // What is selected starts checked; the canvas keeps the selection while the panel is open.
+    await expect(panel.locator('.canvas-share-name')).toHaveText(['Whole canvas', 'Example · replace me', 'A', 'B', 'C'])
+    for (const [name, on] of [['A', true], ['B', true], ['C', false], ['Example · replace me', false]] as const)
+      await expect(panel.getByRole('checkbox', { name, exact: true }), name).toBeChecked({ checked: on })
+    await expect(page.locator('.canvas-section[data-board-id="b"][data-selected]')).toHaveCount(1)
+    const download = page.waitForEvent('download')
+    await panel.getByRole('button', { name: 'Download' }).click()
+    const file = await download
+    expect(file.suggestedFilename()).toMatch(/^Smoke · Selection \d{4}-\d{2}-\d{2}\.html$/)
+    const html = readFileSync((await file.path())!, 'utf8')
+    expect(html).toContain('In section A')
+    expect(html).toContain('In section B')
+    expect(html).not.toContain('In section C')
+    expect(html).not.toContain('Canvas is ready')
+    // With nothing selected, everything starts checked; unchecking all leaves nothing to download.
+    await page.locator('.canvas-viewport').click({ position: { x: 8, y: 8 } })
+    await expect(page.locator('.canvas-section[data-selected]')).toHaveCount(0)
+    await page.getByRole('button', { name: 'Share as an HTML file' }).click()
+    await expect(panel.getByRole('checkbox', { name: 'Whole canvas' })).toBeChecked()
+    await panel.getByRole('checkbox', { name: 'Whole canvas' }).uncheck()
+    await expect(panel.getByRole('checkbox', { name: 'C', exact: true })).not.toBeChecked()
+    await expect(panel.getByRole('button', { name: 'Download' })).toBeDisabled()
     expect(errors).toEqual([])
   } finally {
     await restoreRegistry(page, original)

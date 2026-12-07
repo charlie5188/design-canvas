@@ -170,6 +170,24 @@ function builtImages(): string {
   return images.length ? `<script>window.__designCanvasImages=${JSON.stringify(images).replace(/</g, "\\u003c")}</script>` : "";
 }
 
+/**
+ * A large file the code names more than once, such as a WebAssembly binary a library loads
+ * two ways (by fetch, and from disk under Node), went inside the code once per mention:
+ * a 1 MB binary made the file 2.8 MB bigger. Each one now goes inside once, in a list the
+ * page sets before its code runs, and the code reads it from there.
+ * Only whole string literals are swapped, never a tagged template or one right after a name.
+ */
+const BIG_LITERAL = /(?<![\w$)\]])(["'`])(data:[\w/+.-]+;base64,[A-Za-z0-9+/=]{65536,})\1/g;
+const SHARED_DATA = "__designCanvasData";
+function shareRepeats(code: string, table: string[]) {
+  const counts = new Map<string, number>();
+  for (const [, , url] of code.matchAll(BIG_LITERAL)) counts.set(url, (counts.get(url) ?? 0) + 1);
+  for (const [url, count] of counts) if (count > 1 && !table.includes(url)) table.push(url);
+  return code.replace(BIG_LITERAL, (literal, _quote: string, url: string) =>
+    table.includes(url) ? `globalThis.${SHARED_DATA}[${table.indexOf(url)}]` : literal,
+  );
+}
+
 /** Moves everything the page uses into it, and marks it as a shared file, with when it was built (see bridge.ts). */
 function oneFile(publicDir: string | undefined): Plugin {
   return {
@@ -189,12 +207,13 @@ function oneFile(publicDir: string | undefined): Plugin {
       // What went inside, by name: Vite 8's bundle can keep listing a deleted
       // file, which made the report name files that are in the page.
       const inside = new Set<string>();
+      const repeats: string[] = [];
       for (const [name, file] of Object.entries(bundle)) {
         const before = html;
         if (file.type === "chunk") {
           // An inline module script still runs after the page is parsed. "</script"
           // inside the code would end the tag early.
-          const code = found.inCode(file.code).replace(/<\/script/gi, "<\\/script");
+          const code = shareRepeats(found.inCode(file.code), repeats).replace(/<\/script/gi, "<\\/script");
           const tag = new RegExp(`<script[^>]*src="[^"]*${escapeRegExp(name)}"[^>]*></script>`);
           html = html.replace(tag, () => `<script type="module">${code}</script>`);
         } else if (name.endsWith(".css")) {
@@ -209,6 +228,9 @@ function oneFile(publicDir: string | undefined): Plugin {
       // First in the head, so it watches before the page's own script adds anything.
       if (Object.keys(found.files).length)
         html = html.replace(/<head[^>]*>/i, (head) => `${head}${ROOT_FILES(found.files)}`);
+      // Before the page's own script, which reads it as it starts. Base64 holds no "<".
+      if (repeats.length)
+        html = html.replace(/<head[^>]*>/i, (head) => `${head}<script>window.${SHARED_DATA}=${JSON.stringify(repeats)}</script>`);
       page.source = html;
 
       const missing = [...found.missing];

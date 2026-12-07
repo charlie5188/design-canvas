@@ -469,8 +469,7 @@ function CanvasBoard({
     open: shareOpen,
     setOpen: setShareOpen,
     buttonRef: shareButtonRef,
-    scopes: shareScopes,
-    contents: shareContents,
+    tree: shareTree,
     share,
     close: closeSharePanel,
   } = useShare({ items, notes, sections, positions, trash, notify });
@@ -1652,7 +1651,8 @@ function CanvasBoard({
   useEffect(() => {
     if (!selected) return;
     const onDown = (event: PointerEvent) => {
-      if (event.target instanceof Element && event.target.closest(".canvas-note-card, .canvas-section-tab, .canvas-board-edge, .canvas-resize, .canvas-selection-actions")) return;
+      // Share keeps it: the panel offers what is selected, and it stays drawn while the person chooses.
+      if (event.target instanceof Element && event.target.closest(".canvas-note-card, .canvas-section-tab, .canvas-board-edge, .canvas-resize, .canvas-selection-actions, .canvas-share-button, .canvas-share-popover")) return;
       if (event.target === viewportRef.current || event.target === worldRef.current) return;
       if (event.button === 1 || spaceArmed.current || zoomArmed.current) return;
       select(null);
@@ -1666,7 +1666,7 @@ function CanvasBoard({
   useEffect(() => {
     if (!multi.length) return;
     const onDown = (event: PointerEvent) => {
-      const kept = ".canvas-item-title, .canvas-image, .canvas-note-card, .canvas-section-tab, .canvas-board-edge, .canvas-resize, .canvas-selection-actions";
+      const kept = ".canvas-item-title, .canvas-image, .canvas-note-card, .canvas-section-tab, .canvas-board-edge, .canvas-resize, .canvas-selection-actions, .canvas-share-button, .canvas-share-popover";
       if (event.target instanceof Element && event.target.closest(kept)) return;
       if (event.target === viewportRef.current || event.target === worldRef.current) return;
       if (event.button === 1 || spaceArmed.current || zoomArmed.current) return;
@@ -3547,9 +3547,13 @@ function CanvasBoard({
     }
     return groups;
   }, [fullItem, shown, positions, sections]);
+  // What was selected as the share panel opened: it starts checked there (Share.tsx). Items, notes,
+  // and sections in the registry; images always go in the file, and a note not saved yet is not in it.
+  const [sharePicked, setSharePicked] = useState<string[]>([]);
   // One of the share panel, the trash, and a notice at a time: they open in the same corner.
   const toggleShare = () => {
     if (!shareOpen) {
+      setSharePicked(selectionKeys().filter((key) => /^(item|note|section):/.test(key)));
       window.clearTimeout(toastTimer.current);
       setToast(null);
       setTrashOpen(false);
@@ -5338,9 +5342,9 @@ function CanvasBoard({
         <SharePanel
           // A new panel for each item shown full screen, so it offers the one on screen.
           key={fullItem?.id ?? ""}
-          scopes={shareScopes}
-          whole={shareContents().items}
-          current={fullItem && { id: fullItem.id, name: fullItem.name }}
+          tree={shareTree}
+          current={fullItem?.id}
+          selection={sharePicked}
           busy={sharing}
           onDownload={(scope) => void share(scope)}
           onClose={closeSharePanel}
