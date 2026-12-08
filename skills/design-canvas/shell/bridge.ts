@@ -183,6 +183,8 @@ export type CanvasMessage =
   | { type: "theme"; id: string }
   /** Annotate mode: frames outline on hover and turn clicks into annotations. */
   | { type: "annotate-mode"; on: boolean }
+  /** The Inspect tool: the canvas page handles presses in frames (Canvas.tsx), so frames follow no link. */
+  | { type: "inspect-mode"; on: boolean }
   /** A press outside the frame ends its text edit and keeps it. */
   | { type: "text-edit-end" }
   /** The annotation went (deleted, discarded, or applied): the frame shows the text's own words again. */
@@ -199,6 +201,7 @@ export function readCanvasMessage(data: unknown): CanvasMessage | undefined {
   if (!m || typeof m !== "object" || m.source !== SOURCE) return undefined;
   if (m.type === "theme" && typeof m.id === "string" && m.id.length <= MAX_THEME) return { type: "theme", id: m.id };
   if (m.type === "annotate-mode" && typeof m.on === "boolean") return { type: "annotate-mode", on: m.on };
+  if (m.type === "inspect-mode" && typeof m.on === "boolean") return { type: "inspect-mode", on: m.on };
   if (m.type === "text-edit-end") return { type: "text-edit-end" };
   if (m.type === "text-revert" && typeof m.id === "string" && ANNOTATION_ID.test(m.id)) return { type: "text-revert", id: m.id };
   if (m.type === "screen" && typeof m.path === "string" && m.path.startsWith("/") && m.path.length <= MAX_PATH) return { type: "screen", path: m.path };

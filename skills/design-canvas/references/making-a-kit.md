@@ -73,6 +73,8 @@ The Inspect tool appears only when `design-system.ts` describes the app's design
 - `components`: the system's React components by name. For a package, its exports (`import * as Mui from "@mui/material"`). For components copied into the app, as shadcn/ui does, the app's own: `{ Button, Badge, ...CardParts }` from `src/components/ui`.
 - `package`: the package name, when there is one. The dev server reads its type declarations to list each prop's values (`variant: text | outlined | contained`).
 
+Pass the same `designSystem` to `FrameHost` in `frame.tsx` (`<FrameHost … designSystem={designSystem} />`), as `kits/react-vite/` does: a `viewport` item runs in its own frame, with its own copy of the components, and Inspect finds them there only with it.
+
 Without `package`, the dev server looks for each component in the app's source, and reads its props from the `cva(...)` call that builds its class names (`variant`, `size`, and their `defaultVariants`).
 
 The canvas then finds the tokens on its own:

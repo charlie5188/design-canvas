@@ -79,11 +79,13 @@ import {
   describeElement,
   editText,
   isEditable,
+  isElement,
   mainAxis,
   nestedCanScroll,
   pendingOf,
   pickElement,
   previewLink,
+  screenRect,
   showPending,
   type TextEdit,
   textTarget,
@@ -95,7 +97,7 @@ import { AnnotateIcon, CopyIcon, EraserIcon, HandIcon, InspectIcon, MoonIcon, No
 import { CanvasItemView, type ResizeEdge } from "./Item";
 import { InspectPanel } from "./Inspect";
 import { type InspectRecord, useInspect } from "./inspect-edit";
-import { type DesignSystem, selectable, showProp, showStyle } from "./inspect-read";
+import { type DesignSystem, frameScope, type InspectScope, reader } from "./inspect-read";
 import { type FlowStep, FlowView } from "./FlowView";
 import { FullScreen } from "./FullScreen";
 import { opensNewTab, screenIndex, screensOf } from "./routes";
@@ -761,9 +763,10 @@ function CanvasBoard({
       // A change from the Inspect panel stops showing with its note. A prop shown on a component
       // goes back only if the note was never sent: once the agent applied it, the code has it.
       const record = inspectRecords.current.get(gone.id);
-      if (record && designSystem) {
-        for (const [property, style] of record.styles) showStyle(record.element, property, style.before, designSystem);
-        if (!gone.sent) for (const [name, prop] of record.props) showProp(prop.fiber, name, prop.had ? prop.original : undefined);
+      if (record) {
+        const { read, system } = record.scope;
+        for (const [property, style] of record.styles) read.showStyle(record.element, property, style.before, system);
+        if (!gone.sent) for (const [name, prop] of record.props) read.showProp(prop.fiber, name, prop.had ? prop.original : undefined);
         inspectRecords.current.delete(gone.id);
         if (!gone.sent) inspectGone.current.set(gone.id, record);
       }
@@ -775,11 +778,12 @@ function CanvasBoard({
     // Back by Undo: its changes show again, on the element if it is still there.
     for (const back of annotations) {
       const record = inspectGone.current.get(back.id);
-      if (!record || !designSystem) continue;
+      if (!record) continue;
       inspectGone.current.delete(back.id);
       if (!record.element.isConnected) continue;
-      for (const [property, style] of record.styles) showStyle(record.element, property, style.value, designSystem);
-      for (const [name, prop] of record.props) showProp(prop.fiber, name, prop.value);
+      const { read, system } = record.scope;
+      for (const [property, style] of record.styles) read.showStyle(record.element, property, style.value, system);
+      for (const [name, prop] of record.props) read.showProp(prop.fiber, name, prop.value);
       inspectRecords.current.set(back.id, record);
     }
     shownBefore.current = annotations;
@@ -3729,6 +3733,22 @@ function CanvasBoard({
     return () => world.removeEventListener("load", onLoad, true);
   }, [annotating]);
 
+  // The Inspect tool reaches every item frame too, including frames that load while it is on:
+  // a press there selects, so the frame follows no link (FrameHost.tsx).
+  useEffect(() => {
+    const world = worldRef.current;
+    if (!world) return;
+    const tell = (frameElement: HTMLIFrameElement) => {
+      if (frameElement.contentWindow) postToFrame(frameElement.contentWindow, { type: "inspect-mode", on: inspectTool });
+    };
+    for (const frameElement of world.querySelectorAll<HTMLIFrameElement>("iframe[data-canvas-frame]")) tell(frameElement);
+    const onLoad = (event: Event) => {
+      if (event.target instanceof HTMLIFrameElement && event.target.dataset.canvasFrame) tell(event.target);
+    };
+    world.addEventListener("load", onLoad, true);
+    return () => world.removeEventListener("load", onLoad, true);
+  }, [inspectTool]);
+
   // Gesture ownership. Only one gesture owns the pointer at a time.
   const gesture = useRef<
     // `tap`: a press on empty canvas, which selects a section if it never travels.
@@ -4210,13 +4230,25 @@ function CanvasBoard({
       if (lastTarget?.target !== target || !(lastTarget.found?.element.isConnected ?? true)) lastTarget = { target, found: findInspectTarget(target) };
       return lastTarget.found;
     };
-    const findInspectTarget = (target: EventTarget | null) => {
-      if (!designSystem || !(target instanceof Element) || target instanceof HTMLIFrameElement) return null;
+    const findInspectTarget = (target: EventTarget | null): { element: Element; preview: Element; item: CanvasItem; scope: InspectScope } | null => {
+      if (!designSystem || !isElement(target) || target instanceof HTMLIFrameElement) return null;
+      // A `viewport` item runs in its own frame: its elements are read there, with the frame's
+      // copy of the reader (inspect-read.ts frameScope), and its root is the preview they sit in.
+      if (target.ownerDocument !== document) {
+        const frame = target.ownerDocument.defaultView?.frameElement;
+        if (!(frame instanceof HTMLIFrameElement) || !world.contains(frame)) return null;
+        const item = items.find((entry) => entry.id === frame.dataset.canvasFrame);
+        const scope = frameScope(frame, designSystem);
+        const preview = target.ownerDocument.querySelector(".canvas-frame-root");
+        if (!item || !scope || !preview || preview === target || !preview.contains(target)) return null;
+        return { element: scope.read.selectable(target, preview, scope.system, scope.stop), preview, item, scope };
+      }
       const preview = target.closest<HTMLElement>("[data-canvas-preview]");
       if (!preview || preview === target || !world.contains(preview)) return null;
       const item = items.find((entry) => entry.id === preview.dataset.canvasPreview);
       if (!item) return null;
-      return { element: selectable(target, preview, designSystem, item.component), preview, item };
+      const scope: InspectScope = { read: reader, system: designSystem, stop: item.component };
+      return { element: reader.selectable(target, preview, designSystem, item.component), preview, item, scope };
     };
     const placeBox = (box: HTMLElement | null, rect: { left: number; top: number; right: number; bottom: number }) => {
       if (!box) return;
@@ -4337,7 +4369,7 @@ function CanvasBoard({
           return;
         }
         const target = gesture.current ? null : inspectTarget(event.target);
-        if (target) placeBox(pickRef.current, target.element.getBoundingClientRect());
+        if (target) placeBox(pickRef.current, screenRect(target.element));
         else hidePick();
         return;
       }
@@ -4388,7 +4420,7 @@ function CanvasBoard({
         event.preventDefault();
         event.stopPropagation();
         // The second click of a double-click goes inside the component (onPickDoubleClick).
-        if (event.detail < 2) setInspected({ element: target.element, preview: target.preview, itemId: target.item.id });
+        if (event.detail < 2) setInspected({ element: target.element, preview: target.preview, itemId: target.item.id, scope: target.scope });
         return;
       }
       // A double-click's second click: the double-click edits the text instead (onPickDoubleClick).
@@ -4427,10 +4459,10 @@ function CanvasBoard({
       // Inspecting, a double-click selects exactly what is under the pointer, inside a component too.
       if (inspectToolRef.current && !event.altKey) {
         const target = inspectTarget(event.target);
-        if (!target || !(event.target instanceof Element)) return;
+        if (!target || !isElement(event.target)) return;
         event.preventDefault();
         event.stopPropagation();
-        setInspected({ element: event.target, preview: target.preview, itemId: target.item.id });
+        setInspected({ element: event.target, preview: target.preview, itemId: target.item.id, scope: target.scope });
         return;
       }
       // Inside the text being edited, a double-click selects a word and stays there.
@@ -4562,7 +4594,7 @@ function CanvasBoard({
             event.key === "ArrowDown"
               ? current.element.firstElementChild
               : parent && parent !== current.preview && current.preview.contains(parent)
-                ? selectable(parent, current.preview, designSystem!, itemsRef.current.find((i) => i.id === current.itemId)?.component)
+                ? current.scope.read.selectable(parent, current.preview, current.scope.system, current.scope.stop)
                 : null;
           if (next) setInspected({ ...current, element: next });
           return;
@@ -4767,7 +4799,65 @@ function CanvasBoard({
     window.addEventListener(NAVIGATE_EVENT, onNavigate);
     window.addEventListener(BACK_EVENT, onBack);
     document.addEventListener("visibilitychange", onVisibility);
+
+    // Inspect in a `viewport` item's frame. Its events happen in the frame's window, which the
+    // listeners above never see, so the same handlers listen there too, before the frame's page
+    // reacts: a press selects instead of pressing a button. Only while the tool is on; the
+    // frame handles its own gestures, annotations, and links otherwise (FrameHost.tsx). A frame
+    // that loads again (a hot update, a reload) loses its listeners with its document, and is
+    // reached again on its load. Kept by document: `contentWindow` stays the same object.
+    const inspecting =
+      <E extends Event>(handler: (event: E) => void) =>
+      (event: E) => {
+        if (inspectToolRef.current) handler(event);
+      };
+    const frameListeners: [string, (event: never) => void][] = [
+      [
+        "pointermove",
+        inspecting((event: PointerEvent) => {
+          const target = gesture.current ? null : inspectTarget(event.target);
+          if (target) placeBox(pickRef.current, screenRect(target.element));
+          else hidePick();
+        }),
+      ],
+      ["pointerdown", inspecting(blockPick)],
+      ["mousedown", inspecting(blockPick)],
+      ["click", inspecting(onPickClick)],
+      ["dblclick", inspecting(onPickDoubleClick)],
+    ];
+    const hooked = new Map<Document, () => void>();
+    const hookFrame = (frame: HTMLIFrameElement) => {
+      let target: Window | null = null;
+      let doc: Document | null = null;
+      try {
+        target = frame.contentWindow;
+        // Reading its document throws for a frame from another origin, which is no item frame.
+        doc = target?.document ?? null;
+      } catch {
+        return;
+      }
+      if (!target || !doc || hooked.has(doc)) return;
+      for (const [old] of hooked) if (!old.defaultView) hooked.delete(old);
+      const win = target;
+      for (const [type, listener] of frameListeners) win.addEventListener(type, listener as EventListener, { capture: true });
+      hooked.set(doc, () => {
+        for (const [type, listener] of frameListeners) win.removeEventListener(type, listener as EventListener, { capture: true });
+      });
+    };
+    for (const frame of world.querySelectorAll<HTMLIFrameElement>("iframe[data-canvas-frame]")) hookFrame(frame);
+    const onFrameLoad = (event: Event) => {
+      if (event.target instanceof HTMLIFrameElement && event.target.dataset.canvasFrame) hookFrame(event.target);
+    };
+    world.addEventListener("load", onFrameLoad, true);
     return () => {
+      world.removeEventListener("load", onFrameLoad, true);
+      for (const unhook of hooked.values()) {
+        try {
+          unhook();
+        } catch {
+          // The frame's window is gone with it.
+        }
+      }
       viewport.removeEventListener("pointerdown", onPointerDown, { capture: true });
       viewport.removeEventListener("pointermove", onPointerMove, { capture: true });
       viewport.removeEventListener("pointerup", onPointerEnd, { capture: true });
@@ -5379,7 +5469,6 @@ function CanvasBoard({
         <InspectPanel
           system={designSystem}
           selection={inspected}
-          stop={items.find((item) => item.id === inspected?.itemId)?.component}
           changed={inspectChanged}
           onSelect={(element: Element) => setInspected((current) => (current ? { ...current, element } : current))}
           onEdit={inspectEdit}

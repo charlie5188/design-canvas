@@ -1,20 +1,8 @@
 import type React from "react";
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { PROPS_PATH } from "./channel.ts";
-import {
-  bySize,
-  choices,
-  loadTheme,
-  designProps,
-  type DesignSystem,
-  pathOf,
-  placedComponent,
-  PROBE,
-  shortName,
-  type Row,
-  styleRows,
-  type Value,
-} from "./inspect-read";
+import { isElement } from "./dom";
+import { bySize, designProps, type DesignSystem, type InspectScope, PROBE, reader, type Reader, shortName, type Row, type Value } from "./inspect-read";
 import { Icon } from "./icons";
 import { labels } from "./labels";
 import type { PropType } from "./props-types.ts";
@@ -52,9 +40,8 @@ export type InspectChanged = { styles: ReadonlyMap<string, string>; props: Reado
  * A value outside the design system is marked, with the nearest token.
  */
 export function InspectPanel({
-  system,
+  system: pageSystem,
   selection,
-  stop,
   changed,
   onSelect,
   onEdit,
@@ -62,10 +49,10 @@ export function InspectPanel({
   onHighlight,
   onResetAll,
 }: {
+  /** The canvas page's design system, for the panel before anything is selected. */
   system: DesignSystem;
-  selection: { element: Element; preview: Element } | null;
-  /** The item's own component: where the search for the placed component stops. */
-  stop: unknown;
+  /** The selected element, and how its preview is read: an item in its own frame by the frame's copy (inspect-read.ts). */
+  selection: { element: Element; preview: Element; scope: InspectScope } | null;
   changed: InspectChanged;
   onSelect: (element: Element) => void;
   onEdit: (edit: InspectEdit) => void;
@@ -81,6 +68,10 @@ export function InspectPanel({
   // (padding ↕ and ↔ that come out equal become one row), so the panel reads again once it closes.
   const [version, setVersion] = useState(0);
   const [holding, setHolding] = useState(false);
+  const scope = selection?.scope;
+  const system = scope?.system ?? pageSystem;
+  const reading: Reader = scope?.read ?? reader;
+  const stop = scope?.stop;
   // A design-system component's own styles: folded and locked by default, since they are the system's.
   // Unlocked, they can be changed to try an override (for a proposal), and the note says it is one.
   // Both stay as set while the tool is on, so working on one component does not mean unlocking each time.
@@ -97,18 +88,18 @@ export function InspectPanel({
   // A Tailwind app's theme comes from the dev server; read again once it is here, so the lists hold it all.
   useEffect(() => {
     let live = true;
-    void loadTheme().then(() => live && setVersion((n) => n + 1));
+    void reading.loadTheme().then(() => live && setVersion((n) => n + 1));
     return () => {
       live = false;
     };
-  }, []);
+  }, [reading]);
   useEffect(() => {
     if (!selection) return;
     let timer = 0;
     const observer = new MutationObserver((records) => {
       if (holdingRef.current) return;
       // The panel's own probes (inspect-read.ts) change nothing in the app.
-      const ours = (node: Node) => node instanceof Element && !!node.closest(`[${PROBE}]`);
+      const ours = (node: Node) => isElement(node) && !!node.closest(`[${PROBE}]`);
       if (records.every((r) => ours(r.target) || [...r.addedNodes, ...r.removedNodes].every(ours))) return;
       window.clearTimeout(timer);
       timer = window.setTimeout(() => setVersion((n) => n + 1), 120);
@@ -131,19 +122,19 @@ export function InspectPanel({
   const read = useMemo(() => {
     if (!selection || !selection.element.isConnected) return null;
     const { element, preview } = selection;
-    const placed = placedComponent(element, system, stop);
+    const placed = reading.placedComponent(element, system, stop);
     return {
       element,
-      path: pathOf(element, preview, system, stop),
+      path: reading.pathOf(element, preview, system, stop),
       placed,
       // Inside a component, not its outer box: its own parts are the component's business.
       part: !!placed && placed.root !== element,
-      rows: styleRows(element, preview, system, !placed || unlocked),
-      size: element instanceof HTMLElement ? `${element.offsetWidth} × ${element.offsetHeight}` : "",
+      rows: reading.styleRows(element, preview, system, !placed || unlocked),
+      size: "offsetWidth" in element ? `${(element as HTMLElement).offsetWidth} × ${(element as HTMLElement).offsetHeight}` : "",
     };
     // `version` re-reads the same element after its preview changed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selection, system, stop, version, unlocked]);
+  }, [selection, version, unlocked]);
 
   const types = usePropTypes(system, read?.placed?.name);
   const [width, startResize, resizeKey] = usePanelWidth();
@@ -243,6 +234,7 @@ export function InspectPanel({
                           key={row.label}
                           row={row}
                           system={system}
+                          choices={reading.choices}
                           element={read.element}
                           editable={unlocked}
                           // The component's own values need not be tokens: nothing is marked.
@@ -278,6 +270,7 @@ export function InspectPanel({
                       key={row.label}
                       row={row}
                       system={system}
+                      choices={reading.choices}
                       element={read.element}
                       editable
                       flag
@@ -406,7 +399,7 @@ function Props({
   onPreview,
   onHold,
 }: {
-  placed: NonNullable<ReturnType<typeof placedComponent>>;
+  placed: NonNullable<ReturnType<Reader["placedComponent"]>>;
   types: PropType[] | null | undefined;
   changed: ReadonlyMap<string, string>;
   onEdit: (edit: InspectEdit) => void;
@@ -493,6 +486,7 @@ function Props({
 function StyleRow({
   row,
   system,
+  choices,
   element,
   editable,
   flag,
@@ -504,6 +498,8 @@ function StyleRow({
 }: {
   row: Row;
   system: DesignSystem;
+  /** The list of tokens, read where the element is (inspect-read.ts `reader`). */
+  choices: Reader["choices"];
   element: Element;
   editable: boolean;
   /** Whether a value outside the system is marked: not for a component's own values. */
@@ -525,7 +521,7 @@ function StyleRow({
         ? labels.inspectNearest(system.name, value.nearest.map((n) => `${n.token} (${n.value})`))
         : labels.inspectNotToken(system.name);
   // Again with each read of the row: the theme may have arrived since (loadTheme).
-  const options = useMemo(() => (editable ? choices(element, system, row.category) : []), [editable, element, system, row]);
+  const options = useMemo(() => (editable ? choices(element, system, row.category) : []), [editable, element, system, row, choices]);
   const lengths = row.category === "space" || row.category === "radius";
   const paints = row.category === "text" || row.category === "fill" || row.category === "border";
   const none = lengths ? "0" : labels.inspectNone;
