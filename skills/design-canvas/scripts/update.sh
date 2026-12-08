@@ -69,6 +69,10 @@ kit_notes() {
     ! grep -qs "ScreenRouter" "$dir/providers.tsx"; then
     echo "The app uses React Router: give each item a router driven by the canvas. In providers.tsx, import { ScreenRouter } from \"./canvas/routes\" and { CanvasRouter } from \"./canvas/stand-ins/react-router\", and wrap the children in <ScreenRouter.Provider value={CanvasRouter}>."
   fi
+  # Inspect reads a viewport item's components in its frame, with the frame's own copy of the design system.
+  if grep -qs "designSystem={" "$dir/main.tsx" && ! grep -qs "designSystem" "$dir/frame.tsx"; then
+    echo "So Inspect finds components in viewport items, in frame.tsx import { designSystem } from \"./design-system\" and pass it: <FrameHost ... designSystem={designSystem} />, as kits/react-vite does."
+  fi
 }
 
 if [[ -z "$changes" ]]; then

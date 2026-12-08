@@ -994,3 +994,36 @@ export function showProp(fiber: unknown, name: string, value: unknown) {
   else react.overrideProps?.(fiber, [name], value);
   return true;
 }
+
+// --- Items in their own frame ----------------------------------------------------------
+
+/**
+ * Everything above that reads or changes an element, as one page has it. A `viewport` item
+ * runs in its own frame, with its own React, its own copy of the design system's components,
+ * its own style sheets, and its own element classes, so its elements are read with the frame's
+ * copy of this module (FrameHost.tsx puts it on the frame's window). Read with the canvas
+ * page's copy, no component would match and no change would show.
+ */
+export const reader = { placedComponent, propsNow, selectable, nameOf, pathOf, styleRows, choices, showStyle, showProp, loadTheme };
+export type Reader = typeof reader;
+
+/** How one preview's elements are read: by which copy of this module, against which system, and the item's own component, where the search for a placed component stops. */
+export type InspectScope = { read: Reader; system: DesignSystem; stop: unknown };
+
+/** Where a frame keeps its InspectScope on its window. */
+export const FRAME_INSPECT = "__designCanvasInspect";
+
+/**
+ * The scope a canvas frame offers. A frame from a kit that does not hand FrameHost its design
+ * system still reads styles and tokens, against the canvas page's system; its components are
+ * not found.
+ */
+export function frameScope(frame: HTMLIFrameElement, fallback: DesignSystem): InspectScope | null {
+  try {
+    const offered = (frame.contentWindow as unknown as Record<string, Partial<InspectScope> | undefined> | null)?.[FRAME_INSPECT];
+    if (!offered?.read) return null;
+    return { read: offered.read, system: offered.system ?? fallback, stop: offered.stop };
+  } catch {
+    return null;
+  }
+}

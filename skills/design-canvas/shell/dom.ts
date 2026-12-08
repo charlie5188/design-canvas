@@ -8,6 +8,31 @@ export const isEditable = (element: Element | null) =>
   (element.closest(TYPING) !== null ||
     element.closest("button, a[href], [role='button'], [role='tab'], [role='radio'], [tabindex]") !== null);
 
+/**
+ * Whether `target` is an element, from this page or from an item's frame. `instanceof Element`
+ * is false for a frame's elements, which belong to the frame's window.
+ */
+export const isElement = (target: unknown): target is Element => !!target && (target as Node).nodeType === 1;
+
+/**
+ * Where an element is drawn on the canvas page, in its viewport's pixels. An element in an
+ * item's frame reports its place in the frame, unscaled; the frame sits zoomed on the canvas.
+ */
+export function screenRect(element: Element) {
+  let { left, top, right, bottom } = element.getBoundingClientRect();
+  for (let doc = element.ownerDocument, guard = 0; doc !== document && guard < 4; guard++) {
+    const frame = doc.defaultView?.frameElement as HTMLElement | null | undefined;
+    if (!frame) break;
+    const outer = frame.getBoundingClientRect();
+    const scale = outer.width / Math.max(1, frame.offsetWidth);
+    const x = outer.left + frame.clientLeft * scale;
+    const y = outer.top + frame.clientTop * scale;
+    [left, top, right, bottom] = [x + left * scale, y + top * scale, x + right * scale, y + bottom * scale];
+    doc = frame.ownerDocument;
+  }
+  return { left, top, right, bottom, width: right - left, height: bottom - top };
+}
+
 /** True when a scroll area between the target and `stop` can still scroll this way. */
 export function nestedCanScroll(target: EventTarget | null, stop: Element, dx: number, dy: number) {
   let node = target instanceof Element ? target : null;

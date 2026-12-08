@@ -3,15 +3,15 @@
 import { type Dispatch, type SetStateAction, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type Annotation, limitText, newAnnotationId } from "./annotations";
 import { shared } from "./bridge";
-import { describeElement } from "./dom";
+import { describeElement, screenRect } from "./dom";
 import { type InspectChanged, type InspectEdit, RESET } from "./Inspect";
-import { type DesignSystem, pathOf as inspectPath, propsNow, showProp, showStyle } from "./inspect-read";
+import type { DesignSystem, InspectScope } from "./inspect-read";
 import { labels } from "./labels";
 import type { CanvasItem } from "./types";
 
 /** An element the Inspect panel changed, named for the agent: its path, then its own label when it has one. */
-function inspectRef(item: CanvasItem | undefined, element: Element, preview: Element, system?: DesignSystem) {
-  const path = system ? inspectPath(element, preview, system, item?.component).map((entry) => entry.name) : [];
+function inspectRef(item: CanvasItem | undefined, element: Element, preview: Element, scope: InspectScope) {
+  const path = scope.read.pathOf(element, preview, scope.system, scope.stop).map((entry) => entry.name);
   const label = describeElement(element, preview);
   return [item?.name, ...path].filter(Boolean).join(" › ") + (path.length && /^text /.test(label) ? "" : ` (${label})`);
 }
@@ -24,10 +24,15 @@ function inspectRef(item: CanvasItem | undefined, element: Element, preview: Ele
  */
 export type InspectRecord = {
   element: Element;
+  /** How the element is read and changed: in its item's frame, by the frame's copy (inspect-read.ts). */
+  scope: InspectScope;
   styles: Map<string, { what: string; from: string; to: string; value: string; before: string; override?: string }>;
   props: Map<string, { component: string; from: string; to: string; value: unknown; had: boolean; original: unknown; fiber: unknown }>;
   block: string;
 };
+
+/** The selected element: in which preview and item, and how it is read (`scope`). */
+export type Inspected = { element: Element; preview: Element; itemId: string; scope: InspectScope };
 
 /** What the Inspect tool uses of the board. */
 type InspectBoard = {
@@ -54,7 +59,7 @@ export function useInspect({ designSystem, annotations, annotationsRef, setAnnot
   const [inspectTool, setInspectTool] = useState(false);
   const inspectToolRef = useRef(false);
   inspectToolRef.current = inspectTool;
-  const [inspected, setInspected] = useState<{ element: Element; preview: Element; itemId: string } | null>(null);
+  const [inspected, setInspected] = useState<Inspected | null>(null);
   const inspectedRef = useRef(inspected);
   inspectedRef.current = inspected;
   useEffect(() => {
@@ -88,7 +93,7 @@ export function useInspect({ designSystem, annotations, annotationsRef, setAnnot
       box.hidden = true;
       return;
     }
-    const rect = element.getBoundingClientRect();
+    const rect = screenRect(element);
     Object.assign(box.style, { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` });
     box.hidden = false;
   }, []);
@@ -120,35 +125,36 @@ export function useInspect({ designSystem, annotations, annotationsRef, setAnnot
       if (edit.kind !== "prop") previewBase.current = null;
       // A value on show is judged by its edges: no box over them (also when the keys chose it).
       if (pickRef.current) pickRef.current.hidden = true;
-      const { element } = current;
+      const { element, scope } = current;
+      const { read, system } = scope;
       // "Reset to …" in a picker: what the code had, shown until the pointer moves on.
       if (edit.value === RESET) {
         const record = [...inspectRecords.current.values()].find((r) => r.element === element);
         if (edit.kind === "style") {
           const entry = record?.styles.get(edit.property);
           if (!entry) return;
-          const now = showStyle(element, edit.property, entry.before, designSystem);
-          previewing.current = () => showStyle(element, edit.property, now, designSystem);
+          const now = read.showStyle(element, edit.property, entry.before, system);
+          previewing.current = () => read.showStyle(element, edit.property, now, system);
         } else {
           const entry = record?.props.get(edit.name);
           if (!entry) return;
-          showProp(entry.fiber, edit.name, entry.had ? entry.original : undefined);
-          previewing.current = () => showProp(entry.fiber, edit.name, entry.value);
+          read.showProp(entry.fiber, edit.name, entry.had ? entry.original : undefined);
+          previewing.current = () => read.showProp(entry.fiber, edit.name, entry.value);
         }
         return;
       }
       if (edit.kind === "style") {
-        const before = showStyle(element, edit.property, edit.value, designSystem);
-        previewing.current = () => showStyle(element, edit.property, before, designSystem);
+        const before = read.showStyle(element, edit.property, edit.value, system);
+        previewing.current = () => read.showStyle(element, edit.property, before, system);
       } else {
         let base = previewBase.current;
         if (!base || base.fiber !== edit.fiber || base.name !== edit.name) {
-          const props = propsNow(edit.fiber);
+          const props = read.propsNow(edit.fiber);
           base = previewBase.current = { fiber: edit.fiber, name: edit.name, had: edit.name in props, was: props[edit.name] };
         }
         const { had, was } = base;
-        showProp(edit.fiber, edit.name, edit.value);
-        previewing.current = () => showProp(edit.fiber, edit.name, had ? was : undefined);
+        read.showProp(edit.fiber, edit.name, edit.value);
+        previewing.current = () => read.showProp(edit.fiber, edit.name, had ? was : undefined);
       }
     },
     [designSystem],
@@ -158,7 +164,7 @@ export function useInspect({ designSystem, annotations, annotationsRef, setAnnot
    * the person's own words there stay. A note left with neither goes; a first line makes it.
    */
   const writeInspectNote = useCallback(
-    (id: string, record: InspectRecord, current: { element: Element; preview: Element; itemId: string }) => {
+    (id: string, record: InspectRecord, current: Inspected) => {
       if (!designSystem) return;
       const { element, preview, itemId } = current;
       const lines = [
@@ -184,6 +190,7 @@ export function useInspect({ designSystem, annotations, annotationsRef, setAnnot
       } else {
         inspectRecords.current.set(id, record);
         // Pinned at the element's top-left corner, in unscaled preview units, as an annotation is.
+        // In an item's frame both are in the frame's unscaled pixels, so the scale comes out 1.
         const box = element.getBoundingClientRect();
         const area = preview.getBoundingClientRect();
         const scale = area.width / Math.max(1, (preview as HTMLElement).offsetWidth);
@@ -196,7 +203,7 @@ export function useInspect({ designSystem, annotations, annotationsRef, setAnnot
           x: Math.round((box.left - area.left) / scale),
           y: Math.round((box.top - area.top) / scale),
           // Where it sits, in component and class names the agent can find in code, and its words when it has some.
-          ref: inspectRef(item, element, preview, designSystem),
+          ref: inspectRef(item, element, preview, current.scope),
           text: limitText(text),
           version: others.length ? !!others[others.length - 1]!.version : false,
         };
@@ -225,11 +232,12 @@ export function useInspect({ designSystem, annotations, annotationsRef, setAnnot
       previewing.current = null;
       const before = { styles: new Map(record.styles), props: new Map(record.props), block: record.block };
       const note = annotationsRef.current.find((a) => a.id === id);
+      const { read, system } = record.scope;
       if (section === "styles") {
-        for (const [property, style] of record.styles) showStyle(record.element, property, style.before, designSystem);
+        for (const [property, style] of record.styles) read.showStyle(record.element, property, style.before, system);
         record.styles = new Map();
       } else {
-        for (const [name, prop] of record.props) showProp(prop.fiber, name, prop.had ? prop.original : undefined);
+        for (const [name, prop] of record.props) read.showProp(prop.fiber, name, prop.had ? prop.original : undefined);
         record.props = new Map();
       }
       writeInspectNote(id, record, current);
@@ -238,8 +246,8 @@ export function useInspect({ designSystem, annotations, annotationsRef, setAnnot
         label: labels.undo,
         run: () => {
           if (!record.element.isConnected) return;
-          for (const [property, style] of before.styles) showStyle(record.element, property, style.value, designSystem);
-          for (const [name, prop] of before.props) showProp(prop.fiber, name, prop.value);
+          for (const [property, style] of before.styles) read.showStyle(record.element, property, style.value, system);
+          for (const [name, prop] of before.props) read.showProp(prop.fiber, name, prop.value);
           Object.assign(record, before);
           inspectRecords.current.set(id, record);
           if (note) setAnnotations((prev) => [...prev.filter((a) => a.id !== id), note]);
@@ -258,19 +266,20 @@ export function useInspect({ designSystem, annotations, annotationsRef, setAnnot
       previewBase.current = null;
       const current = inspectedRef.current;
       if (!current || !designSystem) return;
-      const { element } = current;
+      const { element, scope } = current;
+      const { read, system } = scope;
       const waiting = (id: string) => annotationsRef.current.some((a) => a.id === id && !a.sent && !a.queued);
       // A note already sent keeps its changes; a further change starts a new note.
       let id = [...inspectRecords.current].find(([key, r]) => r.element === element && waiting(key))?.[0];
-      const record: InspectRecord = (id && inspectRecords.current.get(id)) || { element, styles: new Map(), props: new Map(), block: "" };
+      const record: InspectRecord = (id && inspectRecords.current.get(id)) || { element, scope, styles: new Map(), props: new Map(), block: "" };
       id ??= newAnnotationId();
       if (edit.kind === "style") {
         const entry = record.styles.get(edit.property);
         if (edit.value === RESET || (entry && edit.to === entry.from)) {
-          if (entry) showStyle(element, edit.property, entry.before, designSystem);
+          if (entry) read.showStyle(element, edit.property, entry.before, system);
           record.styles.delete(edit.property);
         } else {
-          const before = showStyle(element, edit.property, edit.value, designSystem);
+          const before = read.showStyle(element, edit.property, edit.value, system);
           record.styles.set(
             edit.property,
             entry
@@ -281,15 +290,15 @@ export function useInspect({ designSystem, annotations, annotationsRef, setAnnot
       } else {
         const entry = record.props.get(edit.name);
         if (edit.value === RESET || (entry && edit.to === entry.from)) {
-          if (entry) showProp(entry.fiber, edit.name, entry.had ? entry.original : undefined);
+          if (entry) read.showProp(entry.fiber, edit.name, entry.had ? entry.original : undefined);
           record.props.delete(edit.name);
         } else {
           // what the code had: from before the previews, else as the component is on screen now
-          const props = propsNow(edit.fiber);
+          const props = read.propsNow(edit.fiber);
           const before = base && base.fiber === edit.fiber && base.name === edit.name ? base : { had: edit.name in props, was: props[edit.name] };
           const had = entry ? entry.had : before.had;
           const original = entry ? entry.original : before.was;
-          showProp(edit.fiber, edit.name, edit.value);
+          read.showProp(edit.fiber, edit.name, edit.value);
           record.props.set(edit.name, {
             component: edit.component,
             from: entry?.from ?? edit.from,

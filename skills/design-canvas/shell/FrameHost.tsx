@@ -28,6 +28,7 @@ import {
   wheelGesture,
   wheelPixels,
 } from "./dom";
+import { type DesignSystem, FRAME_INSPECT, reader } from "./inspect-read";
 import { labels } from "./labels";
 import { loadTheme } from "./layout";
 import type { ThemeStore } from "./theme";
@@ -65,8 +66,11 @@ export function FrameHost({
   items,
   storageKey,
   theme,
+  designSystem,
 }: {
   items: CanvasItem[];
+  /** The project's design system (design-system.ts), so the canvas's Inspect tool finds its components in this frame. */
+  designSystem?: DesignSystem;
   /** The canvas storage key, so a frame opens in the canvas's saved theme. */
   storageKey?: string;
   theme?: ThemeStore;
@@ -104,6 +108,26 @@ export function FrameHost({
   const drawRef = useRef<HTMLDivElement>(null);
   // Annotate mode, which the canvas turns on and off: a click then places an annotation.
   const annotatingRef = useRef(false);
+  // The Inspect tool, which the canvas turns on and off: the canvas page then handles presses here.
+  const inspectingRef = useRef(false);
+  // The component on show, where the search for a placed component stops (inspect-read.ts).
+  const shownRef = useRef<unknown>(null);
+  // The canvas reads this frame's elements with this frame's own reader, React, and components
+  // (inspect-read.ts frameScope): the canvas page's copies match nothing here.
+  useEffect(() => {
+    if (!inCanvas) return;
+    const own = window as unknown as Record<string, unknown>;
+    own[FRAME_INSPECT] = {
+      read: reader,
+      system: designSystem,
+      get stop() {
+        return shownRef.current;
+      },
+    };
+    return () => {
+      delete own[FRAME_INSPECT];
+    };
+  }, [inCanvas, designSystem]);
 
   // The item's own page says what the item could not show, as the canvas does. No canvas is
   // there to say it, and before, nothing did.
@@ -177,8 +201,8 @@ export function FrameHost({
       return true;
     };
     const onLinkClick = (event: MouseEvent) => {
-      // A click in annotate mode places an annotation; the pick handler cancels it.
-      if (annotatingRef.current) return;
+      // A click in annotate mode places an annotation, and one with Inspect selects; their handlers cancel it.
+      if (annotatingRef.current || inspectingRef.current) return;
       const anchor = previewLink(event);
       if (!anchor) return;
       event.preventDefault();
@@ -451,6 +475,7 @@ export function FrameHost({
       const message = readCanvasMessage(event.data);
       if (message?.type === "text-edit-end") textEdit?.finish(true);
       if (message?.type === "text-revert") clearPending(message.id);
+      if (message?.type === "inspect-mode") inspectingRef.current = message.on;
       if (message?.type !== "annotate-mode") return;
       if (!message.on) textEdit?.finish(false);
       annotatingRef.current = message.on;
@@ -534,6 +559,7 @@ export function FrameHost({
   // The flow view shows one state of a screen in a frame of its own (types.ts `states`).
   const state = params.get("state");
   const Component = (state && item.states?.[route ? pathPart(route) : (item.path ?? "")]?.[state]) || (route && screenAt(item, route)) || item.component;
+  shownRef.current = Component;
   const body = (
     <div ref={rootRef} className="canvas-frame-root" style={{ inlineSize: item.width, blockSize: item.height }}>
       <RouteContext.Provider value={route ? pathPart(route) : (item.path ?? null)}>
