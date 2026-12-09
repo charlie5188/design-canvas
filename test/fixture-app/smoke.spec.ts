@@ -4007,9 +4007,10 @@ test('a shared file works from disk, frames included, without the agent tools', 
   // And an item in the trash, which the shared file must not show on the canvas.
   const added =
     '  { id: "phone", name: "Phone", component: Example, x: 0, y: 240, width: 375, height: 180, viewport: true },\n' +
-    '  { id: "old", name: "Old", component: Example, x: 400, y: 0, width: 360, height: 180, trashed: true },\n];'
+    '  { id: "old", name: "Old", component: Old, x: 400, y: 0, width: 360, height: 180, trashed: true },\n];'
   // And a reference image, whose picture must be inside the file.
   const withImage = registry
+    .replace('import { Example } from "./items/Example";', 'import { Example } from "./items/Example";\nimport { Old } from "./items/Old";')
     .replace(/\];\s*$/, `${added}\n`)
     .replace('export const images: CanvasImage[] = [];', 'export const images: CanvasImage[] = [\n  { id: "ref", file: "ref.png", x: 400, y: 240, width: 120, height: 120 },\n];')
   expect(withImage).toContain('file: "ref.png"')
@@ -4027,6 +4028,9 @@ test('a shared file works from disk, frames included, without the agent tools', 
     .replace(/\];\s*$/, '  { id: "big", name: "Big", component: Big, x: 1100, y: 0, width: 200, height: 120 },\n];\n')
   writeFileSync(`${copy}/registry.tsx`, withBig)
   writeFileSync(`${copy}/items/big.bin`, Buffer.alloc(100_000, 7))
+  // The trashed item has words and a stylesheet of its own, which must not be in the file.
+  writeFileSync(`${copy}/items/old.css`, '.smoke-trashed-style { color: teal; }\n')
+  writeFileSync(`${copy}/items/Old.tsx`, 'import "./old.css";\nexport function Old() {\n  return <p className="smoke-trashed-style">Only in the trash</p>;\n}\n')
   writeFileSync(
     `${copy}/items/Big.tsx`,
     'const one = new URL("./big.bin", import.meta.url).href;\n' +
@@ -4059,6 +4063,9 @@ test('a shared file works from disk, frames included, without the agent tools', 
     const url = pathToFileURL(file).href
     // The large file is inside once, and the item still reads it by both names.
     expect(unpacked(file).split('data:application/octet-stream').length - 1).toBe(1)
+    // share.sh leaves the trash out of the file, not only off the canvas.
+    expect(unpacked(file)).not.toContain('Only in the trash')
+    expect(unpacked(file)).not.toContain('smoke-trashed-style')
     // The file is the page gzipped: much smaller than the page, and it keeps the page's title.
     expect(readFileSync(file).length).toBeLessThan(Buffer.byteLength(unpacked(file)) / 2)
     expect(readFileSync(file, 'utf8')).toContain('<title>Smoke')

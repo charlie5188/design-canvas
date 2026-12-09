@@ -3,7 +3,7 @@ import { dirname, resolve, sep } from "node:path";
 import { gzipSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { defineConfig, loadConfigFromFile, mergeConfig, type Plugin, type UserConfig, version as viteVersion } from "vite";
-import { listImages } from "./registry-edit.ts";
+import { listImages, removeItems, trashedItems, withoutUnusedImports } from "./registry-edit.ts";
 
 // Builds the canvas into one self-contained HTML file to share. The file opens
 // from disk with a double-click, needs no server, and imports into Figma as a
@@ -245,6 +245,24 @@ const PACKED = (html: string) => {
 })();</script></body></html>`;
 };
 
+/**
+ * Leaves the items in the trash out of the file, their code, styles, and fonts with them,
+ * for share.sh as for the Share button (which also names them). Hidden was not enough:
+ * the file still carried what nobody could see.
+ */
+function leaveOutTrash(): Plugin {
+  const registry = resolve(canvasDir, "registry.tsx");
+  return {
+    name: "design-canvas:leave-out-trash",
+    enforce: "pre",
+    transform(code, id) {
+      if (resolve(id.split("?")[0]!) !== registry) return undefined;
+      const trashed = trashedItems(code);
+      return trashed.length ? { code: withoutUnusedImports(removeItems(code, trashed)), map: null } : undefined;
+    },
+  };
+}
+
 /** Moves everything the page uses into it, and marks it as a shared file, with when it was built (see bridge.ts). */
 function oneFile(publicDir: string | undefined): Plugin {
   return {
@@ -337,7 +355,7 @@ export default defineConfig(async (env): Promise<UserConfig> => {
     // Root-path files go inside the file instead (see inlinePublicFiles).
     publicDir: false,
     logLevel: "warn",
-    plugins: [oneFile(publicDir)],
+    plugins: [leaveOutTrash(), oneFile(publicDir)],
     build: {
       // share.sh moves the file out of a temporary folder; the Share button builds in memory.
       outDir: process.env.DESIGN_CANVAS_SHARE_DIR ?? resolve(canvasDir, "shared", ".build"),

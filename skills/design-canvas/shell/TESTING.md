@@ -197,7 +197,7 @@ Run `scripts/share.sh` on a canvas with a `viewport` item, and open the file fro
 
 - The file is the page gzipped inside a small page that unpacks it as it opens: about a third of the unpacked size, and it opens as the unpacked page did, its title first. A browser without DecompressionStream says where the file opens.
 - In Notion, the file dragged into a page shows the canvas, not only the file's name; in Figma, its code layer plays. A file that calls document.open() shows only its name in Notion.
-- An item left out of a Share takes its stylesheet and fonts with it: the unpacked file has none of them.
+- An item left out of a Share, or in the trash, takes its stylesheet and fonts with it: the unpacked file has none of them, from share.sh as from the Share button.
 - Every item renders and works, with no console errors. Ask agent, its A shortcut, its help line, and Share are gone; Alt-click still copies a reference.
 - An image an item loads from the app's public folder by root path shows, also when the app passes the path through its own helper first (a base path); a root path with no file there is named by share.sh.
 - Wheel, pinch, Space-drag, and Alt-click over a `viewport` item reach the canvas, as on the dev server.

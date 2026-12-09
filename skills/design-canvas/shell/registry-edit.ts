@@ -272,6 +272,18 @@ function fromField(source: string, id: string): { key: number; start: number; en
   return { key: entry.open + 1 + match.index + match[1]!.length, start, end, open: entry.open, value: source.slice(start + 1, end - 1) };
 }
 
+/** The ids of the items in the trash: those whose entry says `trashed: true` (see FIELDS). */
+export function trashedItems(source: string): string[] {
+  const start = source.indexOf(`export const ${ARRAY.item}`);
+  if (start < 0) return [];
+  const end = source.indexOf("export const ", start + 1);
+  const ids = [...source.slice(start, end < 0 ? source.length : end).matchAll(/\bid\s*:\s*(["'])([a-z0-9][a-z0-9-]{0,79})\1/gi)].map((m) => m[2]!);
+  return ids.filter((id) => {
+    const entry = entryOf(source, "item", id);
+    return !!entry && /(^|[^\w$.])trashed\s*:\s*true\b/.test(mask(source.slice(entry.open + 1, entry.close)));
+  });
+}
+
 const IMPORT = /^[ \t]*import\s+(?!type\s)([^;'"]*?)\s*from\s*(["'][^"'\n]+["'])[ \t]*;?[ \t]*\n?/gm;
 
 /**
