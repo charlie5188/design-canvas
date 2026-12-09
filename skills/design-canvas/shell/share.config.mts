@@ -194,30 +194,53 @@ function shareRepeats(code: string, table: string[]) {
  * file holds an app's whole code, styles, and fonts as text, often 10 MB, too big
  * for chat and mail; gzipped it is about a third of that, base64 included.
  * The browser unpacks it (DecompressionStream: Chrome 80, Safari 16.4, Firefox
- * 113) and writes it over this page, so everything after runs as in an unpacked
- * file, and bridge.ts reads the unpacked markup for item frames: they load the
- * unpacked page from memory and never unpack again.
+ * 113) and moves the unpacked page into this one, so everything after runs as in
+ * an unpacked file, and bridge.ts reads the unpacked markup for item frames: they
+ * load the unpacked page from memory and never unpack again.
  *
  * Base64, not raw bytes: raw bytes break wherever a host or a mail client reads
  * the file in another charset or turns line endings, and base64 still leaves the
  * file about a third of its unpacked size. Unpacking takes about 0.1 s for a 9 MB
  * page, far less than the page then takes to start, so there is no loading state.
+ *
+ * Not document.open() and write(): Notion's file embed then showed only the file's
+ * name, never the page. So the page's head and body go into this page's own, its
+ * scripts each made anew so they run, in page order, and this script leaves first,
+ * so item frames never get it. A host that refuses that shows why, not a blank page.
  */
 const PACKED = (html: string) => {
   const title = /<title>[\s\S]*?<\/title>/i.exec(html)?.[0] ?? "";
   const data = gzipSync(html, { level: 9 }).toString("base64");
   return `<!doctype html><html><head><meta charset="utf-8">${title}</head><body><script>(async function () {
-  var fail = function () { document.body.textContent = "This file cannot open here. Open it in Chrome, Edge, Safari 16.4, or Firefox 113 or later."; };
+  var loader = document.currentScript;
+  var fail = function (error) {
+    document.body.style.cssText = "font: 14px system-ui, sans-serif; padding: 16px";
+    document.body.textContent = "This file cannot open here" + (error ? " (" + error + ")" : "") + ". Open it in Chrome, Edge, Safari 16.4, or Firefox 113 or later.";
+  };
   if (typeof DecompressionStream !== "function") return fail();
   try {
     var text = "${data}";
     var bytes = Uint8Array.fromBase64 ? Uint8Array.fromBase64(text) : Uint8Array.from(atob(text), function (c) { return c.charCodeAt(0); });
     var html = await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
-    document.open();
-    document.write(html);
-    document.close();
+    var page = new DOMParser().parseFromString(html, "text/html");
+    var copy = function (from, to) { Array.prototype.forEach.call(from.attributes, function (attribute) { to.setAttribute(attribute.name, attribute.value); }); };
+    copy(page.documentElement, document.documentElement);
+    copy(page.body, document.body);
+    loader.remove();
+    var title = document.querySelector("title");
+    if (title) title.remove();
+    var scripts = Array.prototype.slice.call(page.querySelectorAll("script"));
+    while (page.head.firstChild) document.head.appendChild(page.head.firstChild);
+    while (page.body.firstChild) document.body.appendChild(page.body.firstChild);
+    // A parsed script never runs; one made anew runs as it goes in.
+    scripts.forEach(function (parsed) {
+      var script = document.createElement("script");
+      copy(parsed, script);
+      script.text = parsed.text;
+      parsed.replaceWith(script);
+    });
   } catch (error) {
-    fail();
+    fail(error);
   }
 })();</script></body></html>`;
 };
