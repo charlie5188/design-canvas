@@ -272,6 +272,47 @@ function fromField(source: string, id: string): { key: number; start: number; en
   return { key: entry.open + 1 + match.index + match[1]!.length, start, end, open: entry.open, value: source.slice(start + 1, end - 1) };
 }
 
+/** The ids of the items in the trash: those whose entry says `trashed: true` (see FIELDS). */
+export function trashedItems(source: string): string[] {
+  const start = source.indexOf(`export const ${ARRAY.item}`);
+  if (start < 0) return [];
+  const end = source.indexOf("export const ", start + 1);
+  const ids = [...source.slice(start, end < 0 ? source.length : end).matchAll(/\bid\s*:\s*(["'])([a-z0-9][a-z0-9-]{0,79})\1/gi)].map((m) => m[2]!);
+  return ids.filter((id) => {
+    const entry = entryOf(source, "item", id);
+    return !!entry && /(^|[^\w$.])trashed\s*:\s*true\b/.test(mask(source.slice(entry.open + 1, entry.close)));
+  });
+}
+
+const IMPORT = /^[ \t]*import\s+(?!type\s)([^;'"]*?)\s*from\s*(["'][^"'\n]+["'])[ \t]*;?[ \t]*\n?/gm;
+
+/**
+ * The source without the imports nothing in it uses any more, for a shared file that
+ * leaves items out. Bundling drops an unused component's code, but not what its module
+ * imports for its effects, such as its stylesheet and the fonts that stylesheet loads: an
+ * item left out of the file still weighed in it. A module another entry still uses stays.
+ */
+export function withoutUnusedImports(source: string): string {
+  return source.replace(IMPORT, (statement: string, clause: string, from: string) => {
+    const rest = source.replace(statement, "");
+    const used = (name: string) => new RegExp(`(?<![\\w$.])${name.replace(/\$/g, "\\$")}(?![\\w$])`).test(rest);
+    const named = /\{([^}]*)\}/.exec(clause);
+    const outside = clause.replace(/\{[^}]*\}/, "").split(",").map((part) => part.trim()).filter(Boolean);
+    const namespace = outside.find((part) => part.startsWith("*"));
+    const fallback = outside.find((part) => !part.startsWith("*"));
+    const keep = (part: string) => used(part.split(/\s+/).pop()!);
+    const specifiers = (named?.[1] ?? "").split(",").map((part) => part.trim()).filter(Boolean).filter(keep);
+    const parts = [
+      ...(fallback && used(fallback) ? [fallback] : []),
+      ...(namespace && keep(namespace) ? [namespace] : []),
+      ...(specifiers.length ? [`{ ${specifiers.join(", ")} }`] : []),
+    ];
+    if (!parts.length) return "";
+    const kept = parts.join(", ");
+    return kept.replace(/\s+/g, "") === clause.replace(/\s+/g, "") ? statement : `import ${kept} from ${from};\n`;
+  });
+}
+
 /**
  * The source without the items `ids`, for a shared file that leaves them out (agent-channel.ts),
  * with each remaining item's `from` re-pointed past them to its nearest ancestor still in the

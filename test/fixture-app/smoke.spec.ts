@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { gunzipSync } from 'node:zlib'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { test as base, expect, type Locator, type Page } from '@playwright/test'
@@ -19,8 +20,17 @@ function collectErrors(page: Page) {
   return errors
 }
 
+/** A shared file's page as it opens: the file holds it gzipped, as base64 in a small page that unpacks it (share.config.mts). */
+function unpacked(path: string) {
+  const data = /var text = "([A-Za-z0-9+/=]+)"/.exec(readFileSync(path, 'utf8'))?.[1]
+  if (!data) throw new Error(`${path} is not a packed shared file`)
+  return gunzipSync(Buffer.from(data, 'base64')).toString('utf8')
+}
+
 const REGISTRY = 'design-canvas/smoke/registry.tsx'
 const EXAMPLE = 'design-canvas/smoke/items/Example.tsx'
+const STYLED = 'design-canvas/smoke/items/Styled.tsx'
+const STYLED_CSS = 'design-canvas/smoke/items/styled.css'
 // The registry as installed. Every test starts from it.
 const INSTALLED = readFileSync(REGISTRY, 'utf8')
 
@@ -480,7 +490,7 @@ test('a path skips a version in the trash, also in a shared file; trashing a pic
     const download = page.waitForEvent('download')
     await page.getByRole('dialog', { name: 'Share as a file' }).getByRole('button', { name: 'Download' }).click()
     const file = await download
-    const html = readFileSync((await file.path())!, 'utf8')
+    const html = unpacked((await file.path())!)
     expect(html).not.toContain('The hierarchy is clearer.')
     const path = join(mkdtempSync(join(tmpdir(), 'design-canvas-share-')), file.suggestedFilename())
     await file.saveAs(path)
@@ -3997,9 +4007,10 @@ test('a shared file works from disk, frames included, without the agent tools', 
   // And an item in the trash, which the shared file must not show on the canvas.
   const added =
     '  { id: "phone", name: "Phone", component: Example, x: 0, y: 240, width: 375, height: 180, viewport: true },\n' +
-    '  { id: "old", name: "Old", component: Example, x: 400, y: 0, width: 360, height: 180, trashed: true },\n];'
+    '  { id: "old", name: "Old", component: Old, x: 400, y: 0, width: 360, height: 180, trashed: true },\n];'
   // And a reference image, whose picture must be inside the file.
   const withImage = registry
+    .replace('import { Example } from "./items/Example";', 'import { Example } from "./items/Example";\nimport { Old } from "./items/Old";')
     .replace(/\];\s*$/, `${added}\n`)
     .replace('export const images: CanvasImage[] = [];', 'export const images: CanvasImage[] = [\n  { id: "ref", file: "ref.png", x: 400, y: 240, width: 120, height: 120 },\n];')
   expect(withImage).toContain('file: "ref.png"')
@@ -4017,6 +4028,9 @@ test('a shared file works from disk, frames included, without the agent tools', 
     .replace(/\];\s*$/, '  { id: "big", name: "Big", component: Big, x: 1100, y: 0, width: 200, height: 120 },\n];\n')
   writeFileSync(`${copy}/registry.tsx`, withBig)
   writeFileSync(`${copy}/items/big.bin`, Buffer.alloc(100_000, 7))
+  // The trashed item has words and a stylesheet of its own, which must not be in the file.
+  writeFileSync(`${copy}/items/old.css`, '.smoke-trashed-style { color: teal; }\n')
+  writeFileSync(`${copy}/items/Old.tsx`, 'import "./old.css";\nexport function Old() {\n  return <p className="smoke-trashed-style">Only in the trash</p>;\n}\n')
   writeFileSync(
     `${copy}/items/Big.tsx`,
     'const one = new URL("./big.bin", import.meta.url).href;\n' +
@@ -4048,7 +4062,13 @@ test('a shared file works from disk, frames included, without the agent tools', 
     expect(shared.status, shared.stderr).toBe(0)
     const url = pathToFileURL(file).href
     // The large file is inside once, and the item still reads it by both names.
-    expect(readFileSync(file, 'utf8').split('data:application/octet-stream').length - 1).toBe(1)
+    expect(unpacked(file).split('data:application/octet-stream').length - 1).toBe(1)
+    // share.sh leaves the trash out of the file, not only off the canvas.
+    expect(unpacked(file)).not.toContain('Only in the trash')
+    expect(unpacked(file)).not.toContain('smoke-trashed-style')
+    // The file is the page gzipped: much smaller than the page, and it keeps the page's title.
+    expect(readFileSync(file).length).toBeLessThan(Buffer.byteLength(unpacked(file)) / 2)
+    expect(readFileSync(file, 'utf8')).toContain('<title>Smoke')
     await page.goto(url)
     await expect(page.locator('.canvas-item[data-canvas-item="big"]')).toContainText('Big file ok')
     const example = page.locator('.canvas-item[data-canvas-item="example"]')
@@ -4179,13 +4199,18 @@ test('Share downloads the canvas as one file, without reloading the canvas', asy
 test('Share can share one section: the rest is not in the file at all', async ({ page }) => {
   const original = readFileSync(REGISTRY, 'utf8')
   try {
+    // An item with a stylesheet of its own, to leave out.
+    writeFileSync(STYLED_CSS, '.smoke-left-out-style { color: teal; }\n')
+    writeFileSync(STYLED, 'import "./styled.css";\nexport function Styled() {\n  return <p className="smoke-left-out-style">Styled</p>;\n}\n')
     const errors = collectErrors(page)
     // A section away from the example item, with a note in it.
     writeFileSync(
       REGISTRY,
       original
         .replace('export const notes: CanvasNote[] = [];', 'export const notes: CanvasNote[] = [\n  { id: "corner-note", text: "Only this corner", x: 3050, y: 3050 },\n];')
-        .replace('export const sections: CanvasSection[] = [];', 'export const sections: CanvasSection[] = [\n  { id: "corner", title: "Corner", x: 3000, y: 3000, width: 500, height: 400 },\n];'),
+        .replace('export const sections: CanvasSection[] = [];', 'export const sections: CanvasSection[] = [\n  { id: "corner", title: "Corner", x: 3000, y: 3000, width: 500, height: 400 },\n];')
+        .replace('import { Example } from "./items/Example";', 'import { Example } from "./items/Example";\nimport { Styled } from "./items/Styled";')
+        .replace(/(export const registry: CanvasItem\[\] = \[)/, '$1\n  { id: "styled", name: "Styled", component: Styled, x: 500, y: 0, width: 300, height: 120 },'),
     )
     await expect.poll(async () => (await (await page.request.get('/registry.tsx')).text()).includes('Only this corner')).toBe(true)
     await page.goto('/')
@@ -4193,21 +4218,26 @@ test('Share can share one section: the rest is not in the file at all', async ({
     await page.getByRole('button', { name: 'Share as an HTML file' }).click()
     const panel = page.getByRole('dialog', { name: 'Share as a file' })
     // A tree to check: the whole canvas, then the item and the section in reading order.
-    await expect(panel.getByRole('checkbox')).toHaveCount(3)
-    await expect(panel.locator('.canvas-share-name')).toHaveText(['Whole canvas', 'Example · replace me', 'Corner'])
+    await expect(panel.getByRole('checkbox')).toHaveCount(4)
+    await expect(panel.locator('.canvas-share-name')).toHaveText(['Whole canvas', 'Example · replace me', 'Styled', 'Corner'])
     await panel.getByRole('checkbox', { name: 'Example · replace me' }).uncheck()
+    await panel.getByRole('checkbox', { name: 'Styled' }).uncheck()
     await expect(panel.getByRole('checkbox', { name: 'Whole canvas' })).toHaveJSProperty('indeterminate', true)
     const download = page.waitForEvent('download')
     await panel.getByRole('button', { name: 'Download' }).click()
     const file = await download
     expect(file.suggestedFilename()).toMatch(/^Smoke · Corner \d{4}-\d{2}-\d{2}\.html$/)
-    const html = readFileSync((await file.path())!, 'utf8')
+    const html = unpacked((await file.path())!)
     expect(html).toContain('Only this corner')
     // The example item's own words are not in the file, not only hidden.
     expect(html).not.toContain('Canvas is ready')
+    // Nor is the stylesheet an item left out imports for its own use.
+    expect(html).not.toContain('smoke-left-out-style')
     expect(errors).toEqual([])
   } finally {
     await restoreRegistry(page, original)
+    rmSync(STYLED, { force: true })
+    rmSync(STYLED_CSS, { force: true })
   }
 })
 
@@ -4244,7 +4274,7 @@ test('Share checks what is selected: two sections go in one file, and the rest i
     await panel.getByRole('button', { name: 'Download' }).click()
     const file = await download
     expect(file.suggestedFilename()).toMatch(/^Smoke · Selection \d{4}-\d{2}-\d{2}\.html$/)
-    const html = readFileSync((await file.path())!, 'utf8')
+    const html = unpacked((await file.path())!)
     expect(html).toContain('In section A')
     expect(html).toContain('In section B')
     expect(html).not.toContain('In section C')
