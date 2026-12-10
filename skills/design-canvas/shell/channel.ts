@@ -18,6 +18,12 @@ export const VERSION_PATH = "/__design-canvas/version";
 export const SHARE_PATH = "/__design-canvas/share";
 /** Moves, resizes, and text changes of registry entries, written into registry.tsx. */
 export const EDIT_PATH = "/__design-canvas/edit";
+/**
+ * The longest note text or section title the canvas writes into registry.tsx or keeps in the
+ * browser. Text is never cut to fit: a longer change is refused and says so (Canvas.tsx).
+ * Notes the agent writes run to a few thousand characters, so this is far above that.
+ */
+export const MAX_NOTE_TEXT = 20_000;
 /** Inspect: the props a design-system component takes, read from its type declarations (props-types.ts). */
 export const PROPS_PATH = "/__design-canvas/props";
 /** Inspect: the Tailwind theme the app builds with, its tokens whether the page uses them or not (tailwind-theme.ts). */

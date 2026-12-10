@@ -24,8 +24,8 @@ import {
   formatBoard,
   formatMoves,
   isApplied,
+  fitsMarkText,
   isUnchanged,
-  limitMarkText,
   loadMarks,
   loadMoves,
   type MovedItem,
@@ -132,7 +132,7 @@ import { type Box, type Guide, SNAP_DISTANCE, type Snap, snapBox } from "./snap"
 import { type CanvasImage, type CanvasItem, type CanvasNote, type CanvasSection, isSetAside } from "./types";
 import { refreshImages, useCanvasImages } from "./images";
 import { DEFAULT_CAMERA, useCamera } from "./camera";
-import { EDIT_PATH, IMAGE_PATH, MAX_IMAGE_BYTES } from "./channel.ts";
+import { EDIT_PATH, IMAGE_PATH, MAX_IMAGE_BYTES, MAX_NOTE_TEXT } from "./channel.ts";
 import type { DirectAdd, DirectEdit, DirectRemove } from "./registry-edit.ts";
 import "./canvas.css";
 
@@ -1318,17 +1318,25 @@ function CanvasBoard({
   const markHandlers = useMemo(
     () => ({
       // Editing a sent or queued mark makes it a new request, so it goes out again.
-      onText: (id: string, text: string) =>
+      onText: (id: string, text: string) => {
+        // Text is never cut to fit, since a cut note would be saved to the registry as it shows:
+        // a change past the limit is not taken, the field keeps what it had, and a notice says why.
+        if (!fitsMarkText(text)) {
+          const kind = marksRef.current.find((m) => m.id === id)?.kind ?? "note";
+          notify(labels.textTooLong(kind, MAX_NOTE_TEXT), undefined, true);
+          return;
+        }
         setMarks((prev) =>
-          prev.map((m) => (m.id === id ? { ...m, text: limitMarkText(text), sent: undefined, queued: undefined, carriedBy: undefined } : m)),
-        ),
+          prev.map((m) => (m.id === id ? { ...m, text, sent: undefined, queued: undefined, carriedBy: undefined } : m)),
+        );
+      },
       onClose: closeMark,
       onDelete: (id: string) => {
         if (openMarkRef.current === id) setMarkOpen(null);
         setMarks((prev) => prev.filter((m) => m.id !== id));
       },
     }),
-    [closeMark, setMarkOpen],
+    [closeMark, notify, setMarkOpen],
   );
   // Delete: a selected note or section is removed from registry.tsx, and Undo puts it back as it was.
   const [removed, setRemoved] = useState<ReadonlySet<string>>(() => new Set());

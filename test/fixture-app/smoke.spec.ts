@@ -1322,6 +1322,79 @@ test('Backspace in a note being edited edits it, and does not delete the note', 
   }
 })
 
+test('a long note keeps its whole text through a section move, an edit, and Delete and Undo', async ({ page }) => {
+  const original = readFileSync(REGISTRY, 'utf8')
+  try {
+    const errors = collectErrors(page)
+    // Several times the 1,000 characters the canvas once cut a note to, with quotes, a backslash, Japanese, and list lines.
+    const long = Array.from({ length: 50 }, (_, i) => `- **Decision ${i + 1}.** Keep "Files and sources" in the header. 一覧は一つ. C:\\temp`).join('\n')
+    expect(long.length).toBeGreaterThan(3000)
+    const board = original
+      .replace('export const notes: CanvasNote[] = [];', `export const notes: CanvasNote[] = [\n  { id: "decisions", text: ${JSON.stringify(long)}, x: 40, y: 300, width: 600 },\n];`)
+      .replace('export const sections: CanvasSection[] = [];', 'export const sections: CanvasSection[] = [\n  { id: "round", title: "Round 1", x: -40, y: -80, width: 1100, height: 2400 },\n];')
+    expect(board).toContain('id: "round"')
+    writeFileSync(REGISTRY, board)
+    await expect
+      .poll(async () => (await (await page.request.get('/registry.tsx')).text()).includes('id: "round"'), { timeout: 15_000 })
+      .toBe(true)
+    const textOf = () => {
+      const match = /id: "decisions",\s*text: ("(?:[^"\\]|\\.)*")/.exec(readFileSync(REGISTRY, 'utf8'))
+      return match ? (JSON.parse(match[1]!) as string) : undefined
+    }
+    await page.goto('/')
+    const note = page.locator('.canvas-note-card[data-board-id="decisions"]')
+    await expect(note).toBeVisible()
+    await page.waitForTimeout(600)
+
+    // The section carries the note: only positions are written, and the text stays as it was.
+    const tab = (await page.locator('[data-board-id="round"] .canvas-section-tab').first().boundingBox())!
+    await page.mouse.move(tab.x + 10, tab.y + tab.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(tab.x + 90, tab.y + tab.height / 2 + 60, { steps: 8 })
+    await page.mouse.up()
+    await expect.poll(() => readFileSync(REGISTRY, 'utf8')).not.toContain('x: 40, y: 300')
+    await expect(page.locator('[data-board-ghost]')).toHaveCount(0)
+    expect(textOf()).toBe(long)
+
+    // An edit saves the whole text, a list's Enter included.
+    await note.dblclick()
+    const field = page.locator('[data-board-ghost] textarea')
+    await expect(field).toBeFocused()
+    await page.keyboard.press('ControlOrMeta+End')
+    await page.keyboard.type(' END')
+    await page.keyboard.press('Enter')
+    await page.keyboard.type('Next')
+    await page.keyboard.press('Escape')
+    const edited = `${long} END\n- Next`
+    await expect.poll(textOf).toBe(edited)
+
+    // A change past the limit is not taken, and says why; nothing is cut or written.
+    await expect(page.locator('[data-board-ghost]')).toHaveCount(0)
+    await note.dblclick()
+    await expect(field).toBeFocused()
+    await field.evaluate((element: HTMLTextAreaElement) => {
+      element.setRangeText('P'.repeat(20_000), element.value.length, element.value.length, 'end')
+      element.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await expect(page.locator('.canvas-toast')).toContainText("can hold up to 20,000 characters, so that change wasn't added")
+    await expect(field).toHaveValue(edited)
+    await page.keyboard.press('Escape')
+    await page.waitForTimeout(800)
+    expect(textOf()).toBe(edited)
+
+    // Delete and Undo put it back whole.
+    await expect(page.locator('[data-board-ghost]')).toHaveCount(0)
+    await note.click({ position: { x: 20, y: 10 } })
+    await page.keyboard.press('Delete')
+    await expect.poll(textOf).toBeUndefined()
+    await page.keyboard.press('ControlOrMeta+z')
+    await expect.poll(textOf).toBe(edited)
+    expect(errors).toEqual([])
+  } finally {
+    await restoreRegistry(page, original)
+  }
+})
+
 test('an item shows no caption, also when its registry entry has a note from an older canvas', async ({ page }) => {
   const original = readFileSync(REGISTRY, 'utf8')
   try {

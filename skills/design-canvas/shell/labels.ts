@@ -354,6 +354,8 @@ export const labels = {
   boardSaving: "Saving…",
   undone: "Undone",
   nothingToUndo: "Nothing to undo",
+  textTooLong: (kind: "note" | "section", max: number) =>
+    `${kind === "note" ? "A note" : "A section title"} can hold up to ${max.toLocaleString("en-US")} characters, so that change wasn't added.`,
   undoFailed: "Couldn't undo. The dev server writes registry.tsx, so it must be running.",
   saveNeedsServer: "Auto-save can't reach the dev server, so changes wait for the agent. Restart this canvas's dev server.",
   saveCouldntPlace: (names: string) =>
