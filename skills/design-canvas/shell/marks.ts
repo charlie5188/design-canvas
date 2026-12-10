@@ -9,6 +9,7 @@
 // more registry entry of its kind; a change to an existing one by the entry
 // matching the mark's text, position, and size.
 
+import { MAX_NOTE_TEXT } from "./channel.ts";
 import { labels } from "./labels";
 
 export type BoardKind = "note" | "section";
@@ -59,7 +60,6 @@ export type BoardMark = {
 
 const VERSION = 2;
 const MAX_MARKS = 50;
-const MAX_TEXT = 1000;
 const COORD_LIMIT = 100_000;
 const SAME = 1;
 
@@ -71,12 +71,15 @@ const near = (a: number | undefined, b: number | undefined) => (a === undefined 
 let counter = 0;
 export const newMarkId = () => `m${Date.now().toString(36)}${(counter++).toString(36)}`;
 
-export const limitMarkText = (text: string) => text.slice(0, MAX_TEXT);
+/** Whether the canvas can take this as a note's text or a section's title. Text is never cut to fit. */
+export const fitsMarkText = (text: string) => text.length <= MAX_NOTE_TEXT;
 
+// `from` is the registry's own text, kept whole whatever its length: a mark that
+// only moves an entry compares equal to it, so the move never rewrites the text.
 const validGeometry = (value: unknown): Geometry | undefined => {
   const g = value as Partial<Geometry> | null;
   if (!g || typeof g !== "object" || !finite(g.x) || !finite(g.y) || typeof g.text !== "string") return undefined;
-  return { x: g.x, y: g.y, ...(size(g.w) ? { w: g.w } : {}), ...(size(g.h) ? { h: g.h } : {}), text: g.text.slice(0, MAX_TEXT) };
+  return { x: g.x, y: g.y, ...(size(g.w) ? { w: g.w } : {}), ...(size(g.h) ? { h: g.h } : {}), text: g.text };
 };
 
 const valid = (value: unknown): BoardMark | undefined => {
@@ -85,13 +88,15 @@ const valid = (value: unknown): BoardMark | undefined => {
   if (typeof m.id !== "string" || m.id.length > 40) return undefined;
   if (m.kind !== "note" && m.kind !== "section") return undefined;
   if (!finite(m.x) || !finite(m.y) || Math.abs(m.x) > COORD_LIMIT || Math.abs(m.y) > COORD_LIMIT) return undefined;
-  if (typeof m.text !== "string" || m.text.length > MAX_TEXT) return undefined;
+  if (typeof m.text !== "string") return undefined;
   const dims = { ...(size(m.w) ? { w: m.w } : {}), ...(size(m.h) ? { h: m.h } : {}) };
   if (m.kind === "section" && !m.target && !(dims.w && dims.h)) return undefined;
   const target = typeof m.target === "string" && m.target.length <= 80 ? { target: m.target } : {};
   if (!m.text.trim() && "target" in target) return undefined;
   const from = "target" in target ? validGeometry(m.from) : undefined;
   if ("target" in target && !from) return undefined;
+  // An entry longer than the limit can still be moved; its text is then the registry's, unchanged.
+  if (!fitsMarkText(m.text) && m.text !== from?.text) return undefined;
   const sent = finite(m.sent) && m.sent >= 0 ? { sent: m.sent } : {};
   const queued = m.queued === true && !("sent" in sent) ? { queued: true } : {};
   const carried = typeof m.carriedBy === "string" && m.carriedBy.length <= 40 ? { carriedBy: m.carriedBy } : {};

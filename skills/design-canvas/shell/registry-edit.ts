@@ -8,6 +8,8 @@
 // that object. An edit that cannot be placed exactly is reported as missing and
 // is not written, so the change falls back to the agent.
 
+import { MAX_NOTE_TEXT } from "./channel.ts";
+
 export type DirectKind = "note" | "section" | "item" | "image";
 export type DirectEdit = { kind: DirectKind; id: string; set: Record<string, number | string | boolean> };
 export type ApplyResult = { source: string; applied: string[]; missing: string[] };
@@ -22,7 +24,6 @@ const FIELDS: Record<DirectKind, Record<string, "number" | "string" | "flag">> =
   image: { x: "number", y: "number", width: "number", height: "number" },
 };
 const COORD_LIMIT = 100_000;
-const MAX_TEXT = 1000;
 const ID = /^[a-z0-9][a-z0-9-]{0,79}$/i;
 /** An image's file in the canvas's images/ folder: a plain name, never a path. */
 export const IMAGE_FILE = /^[a-z0-9][a-z0-9-]{0,79}\.(png|jpe?g|webp|gif)$/i;
@@ -37,7 +38,7 @@ export function validEdit(value: unknown): DirectEdit | undefined {
     const type = FIELDS[e.kind][key];
     if (!type) return undefined;
     if (type === "number" && typeof raw === "number" && Number.isFinite(raw) && Math.abs(raw) <= COORD_LIMIT) set[key] = Math.round(raw);
-    else if (type === "string" && typeof raw === "string" && raw.length <= MAX_TEXT) set[key] = raw;
+    else if (type === "string" && typeof raw === "string" && raw.length <= MAX_NOTE_TEXT) set[key] = raw;
     else if (type === "flag" && typeof raw === "boolean") set[key] = raw;
     else return undefined;
   }
@@ -371,7 +372,7 @@ export function validAdd(value: unknown): DirectAdd | undefined {
     if (a.id !== undefined && (typeof a.id !== "string" || !ID.test(a.id))) return undefined;
     return { kind: "image", file: a.file, x, y, width: w, height: h, ...(a.id ? { id: a.id } : {}) };
   }
-  if (typeof a.text !== "string" || !a.text.trim() || a.text.length > MAX_TEXT) return undefined;
+  if (typeof a.text !== "string" || !a.text.trim() || a.text.length > MAX_NOTE_TEXT) return undefined;
   const width = a.width === undefined ? undefined : num(a.width);
   const height = a.height === undefined ? undefined : num(a.height);
   // A section is a frame, so it needs a size; a note's size is optional.
