@@ -1387,7 +1387,10 @@ test('a long note keeps its whole text through a section move, an edit, and Dele
     await note.click({ position: { x: 20, y: 10 } })
     await page.keyboard.press('Delete')
     await expect.poll(textOf).toBeUndefined()
-    await page.keyboard.press('ControlOrMeta+z')
+    // The file changes before the canvas hears back and can undo it: wait for the notice, as a person would.
+    await expect(page.locator('.canvas-toast')).toContainText('Note deleted')
+    await page.getByRole('button', { name: 'Undo' }).click()
+    await expect(page.locator('.canvas-toast')).toContainText('Note put back')
     await expect.poll(textOf).toBe(edited)
     expect(errors).toEqual([])
   } finally {
