@@ -99,7 +99,7 @@ import { InspectPanel } from "./Inspect";
 import { type InspectRecord, useInspect } from "./inspect-edit";
 import { type DesignSystem, frameScope, type InspectScope, reader } from "./inspect-read";
 import { type FlowStep, FlowView } from "./FlowView";
-import { FullScreen } from "./FullScreen";
+import { FullScreen, fullScreenInAddress, showFullScreenInAddress } from "./FullScreen";
 import { opensNewTab, screenIndex, screensOf } from "./routes";
 import { useOnScreen, type ViewBox, type ViewInput, type ViewScreen } from "./on-screen";
 import { labels } from "./labels";
@@ -426,8 +426,12 @@ function CanvasBoard({
   const [flowId, setFlowId] = useState<string | null>(null);
   const openFlow = useCallback((item: CanvasItem) => setFlowId(item.id), []);
   const closeFlow = useCallback(() => setFlowId(null), []);
-  // Full screen (FullScreen.tsx): the item it shows, and the screen that item started at there.
-  const [full, setFull] = useState<{ id: string; screen?: string } | null>(null);
+  // Full screen (FullScreen.tsx): the item it shows, and the screen and state that item started at
+  // there. A link to the canvas can name an item to open full screen (FullScreen.tsx says how).
+  const [full, setFull] = useState<{ id: string; screen?: string; state?: string } | null>(() => {
+    const id = fullScreenInAddress();
+    return id ? { id } : null;
+  });
   // Items the saved layout already knows. Anything else is new and gets
   // placed in free space and revealed once it has a measured size.
   const known = useRef<Set<string> | null>(null);
@@ -3332,7 +3336,33 @@ function CanvasBoard({
   );
 
   // Links and router calls inside items (links.ts).
-  const { routes, setRoutes, restartRoute, steps, followLink } = useLinks({ shown, setFrontId, frontIdRef, positionsRef, worldRef, reveal, notify });
+  const { routes, setRoutes, restartRoute: restartLinks, steps, followLink } = useLinks({ shown, setFrontId, frontIdRef, positionsRef, worldRef, reveal, notify });
+  // The state the flow view's Try put an item's screen in (types.ts `states`), so the screen
+  // tried shows on the canvas as it showed in the view, not in its first state. `route` is the
+  // item's route then ("" at its first screen). It lasts until the item goes to another screen
+  // or restarts: a link in the item ends it, as leaving the page would in the product.
+  const [tried, setTried] = useState<Record<string, { route: string; state: string }>>({});
+  useEffect(() => {
+    setTried((was) => {
+      const ended = Object.keys(was).filter((id) => (routes[id]?.[routes[id]!.length - 1] ?? "") !== was[id]!.route);
+      if (!ended.length) return was;
+      const next = { ...was };
+      for (const id of ended) delete next[id];
+      return next;
+    });
+  }, [routes]);
+  const restartRoute = useCallback(
+    (id: string) => {
+      restartLinks(id);
+      setTried((was) => {
+        if (!was[id]) return was;
+        const next = { ...was };
+        delete next[id];
+        return next;
+      });
+    },
+    [restartLinks],
+  );
   /** How a note about one screen of an item (its index), or about its whole flow (null), is named. */
   const flowRefOf = useCallback((item: CanvasItem, index: number | null, state?: string) => {
     const screens = screensOf(item);
@@ -3488,13 +3518,22 @@ function CanvasBoard({
 
   /** From the flow view: the item, on the canvas, at the screen pressed. */
   const openScreen = useCallback(
-    (index: number) => {
+    (index: number, state?: string) => {
       const item = flowItem;
       setFlowId(null);
       if (!item) return;
       const path = screensOf(item)[index]?.path ?? "";
-      setRoutes((was) => ({ ...was, [item.id]: index === 0 ? [] : [path] }));
-      if (item.viewport && path) {
+      const route = index === 0 ? "" : path;
+      setRoutes((was) => ({ ...was, [item.id]: route ? [route] : [] }));
+      setTried((was) => {
+        if (state) return { ...was, [item.id]: { route, state } };
+        if (!was[item.id]) return was;
+        const next = { ...was };
+        delete next[item.id];
+        return next;
+      });
+      // A frame in a state starts again at that screen in it (Item.tsx); otherwise it is told where to go.
+      if (item.viewport && path && !state) {
         const frame = worldRef.current?.querySelector<HTMLIFrameElement>(`iframe[data-canvas-frame="${CSS.escape(item.id)}"]`);
         if (frame?.contentWindow) postToFrame(frame.contentWindow, { type: "screen", path });
       }
@@ -3523,8 +3562,30 @@ function CanvasBoard({
     },
     [routes],
   );
-  const openFullScreen = useCallback((item: CanvasItem) => setFull({ id: item.id, screen: screenShown(item) }), [screenShown]);
+  const openFullScreen = useCallback(
+    (item: CanvasItem) => {
+      const screen = screenShown(item);
+      // In the state Try put it in, while it is still on that screen.
+      const state = tried[item.id] && (tried[item.id]!.route || undefined) === screen ? tried[item.id]!.state : undefined;
+      setFull({ id: item.id, screen, state });
+    },
+    [screenShown, tried],
+  );
   const fullItem = full ? shown.find((item) => item.id === full.id) : undefined;
+  // The address says which item is full screen, so it can be sent as a link; an address that
+  // names no item on this canvas is cleared. A link pasted into this tab opens its item too.
+  useEffect(() => {
+    showFullScreenInAddress(fullItem?.id);
+    if (full && !fullItem) setFull(null);
+  }, [full, fullItem]);
+  useEffect(() => {
+    const onHash = () => {
+      const id = fullScreenInAddress();
+      setFull((was) => (was?.id === id ? was : id ? { id } : null));
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
   // Full screen's list of items, in the canvas's reading order (rows top to bottom, each left to
   // right), where a titled section reads as one block: its items come together under its title,
   // in their own rows. An item belongs to the smallest section holding its centre. Items in no
@@ -5147,6 +5208,7 @@ function CanvasBoard({
               onAsk={shared ? undefined : askItem}
               onStartHere={shared ? undefined : startHere}
               route={routes[item.id]?.[routes[item.id]!.length - 1]}
+              tried={tried[item.id]?.state}
               onRestart={restartRoute}
               onFlow={openFlow}
               onFullScreen={openFullScreen}
@@ -5464,9 +5526,12 @@ function CanvasBoard({
       )}
       {fullItem && (
         <FullScreen
+          // A new view for each item and start: Restart and what was used belong to one.
+          key={`${fullItem.id}\n${full?.screen ?? ""}\n${full?.state ?? ""}`}
           item={fullItem}
           groups={fullGroups}
           screen={full?.screen}
+          state={full?.state}
           onStep={openFullScreen}
           onClose={closeFullScreen}
           onNotice={notify}

@@ -174,7 +174,7 @@ export function FlowView({
   current: number;
   /** Steps the person made in the item, as screen indexes. */
   learned: readonly Edge[];
-  onOpen: (index: number) => void;
+  onOpen: (index: number, state?: string) => void;
   /**
    * Ask agent about one screen (its index), or about the whole flow (null). The note opens on
    * the item, back on the canvas, as Ask agent on an item does. Absent in a shared file.
@@ -714,7 +714,7 @@ export function FlowView({
                     className="canvas-item-action"
                     aria-label={labels.tryScreen(screen.path || labels.firstScreen)}
                     data-tip={labels.tryScreenHint}
-                    onClick={() => onOpen(index)}
+                    onClick={() => onOpen(index, shown[index])}
                   >
                     <Icon name="click" />
                   </button>
@@ -750,7 +750,9 @@ export function FlowView({
                   }}
                   className="canvas-flow-live" style={{ inlineSize: item.width, blockSize: item.height, transform: `scale(${scale})` }}>
                   {item.viewport ? (
-                    <iframe className="canvas-frame" {...frameSource(item.id, "flow", screen.path || undefined, shown[index])} title={screen.path || labels.firstScreen} width={item.width} height={item.height} onLoad={measure} />
+                    // Keyed by its state: a shared file's frame reads its state from its name, and a
+                    // new name alone never loads the frame again, so the screen kept its first state.
+                    <iframe key={shown[index] ?? ""} className="canvas-frame" {...frameSource(item.id, "flow", screen.path || undefined, shown[index])} title={screen.path || labels.firstScreen} width={item.width} height={item.height} onLoad={measure} />
                   ) : (
                     <RouteContext.Provider value={screen.path || null}>
                       <Shown screen={screen} state={shown[index]} />
