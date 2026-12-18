@@ -26,12 +26,45 @@
 // would fill a browser window; it scrolls when it is taller.
 // While focus is inside the item, keys are the item's own; Escape works again after a press
 // outside it, as in the trash.
+//
+// Restart, at the bar's end, takes the item back to its first screen, as Restart on the canvas
+// does. It shows once the person pressed or typed in the item, or when the item opened past its
+// start: before that it would do nothing. It sits at the end so nothing moves when it appears.
+//
+// The address names the item shown (#full=<id>), so a person can copy it and send a link that
+// opens this item full screen, from the canvas page and from a shared file on a web address.
+// Replaced, not added to the history: Back in the browser still leaves the page as before.
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { frameSource, fromThisCanvas, readFrameMessage } from "./bridge";
 import { noticeOf } from "./FrameHost";
-import { Icon } from "./icons";
+import { Icon, RestartIcon } from "./icons";
 import { labels } from "./labels";
 import type { CanvasItem } from "./types";
+
+/** The address's part that names the item shown full screen. */
+const ADDRESS_KEY = "full";
+
+/** The item the address names to show full screen, if any. */
+export function fullScreenInAddress(): string | undefined {
+  const hash = window.location.hash.slice(1);
+  if (!hash) return undefined;
+  return new URLSearchParams(hash).get(ADDRESS_KEY) || undefined;
+}
+
+/** Writes the item shown full screen into the address, or takes it out. Never adds a history entry. */
+export function showFullScreenInAddress(id: string | undefined) {
+  if (fullScreenInAddress() === id) return;
+  const params = new URLSearchParams(window.location.hash.slice(1));
+  if (id) params.set(ADDRESS_KEY, id);
+  else params.delete(ADDRESS_KEY);
+  const hash = params.toString();
+  try {
+    // An empty hash leaves no "#" behind.
+    window.history.replaceState(window.history.state, "", `${window.location.pathname}${window.location.search}${hash ? `#${hash}` : ""}`);
+  } catch {
+    // A page with no address of its own (a file embedded in another page) cannot change it.
+  }
+}
 
 /** Room around an item smaller than the screen. */
 const SIDE = 24;
@@ -134,6 +167,7 @@ export function FullScreen({
   item,
   groups,
   screen,
+  state,
   onStep,
   onClose,
   onNotice,
@@ -144,6 +178,8 @@ export function FullScreen({
   groups: ItemGroup[];
   /** The screen the item starts at: the one it shows on the canvas. */
   screen?: string;
+  /** The state of that screen it starts in, when the flow view's Try chose one (types.ts `states`). */
+  state?: string;
   onStep: (item: CanvasItem) => void;
   onClose: () => void;
   /** What the item could not show (a link to a path it does not have), in the canvas's notice. */
@@ -180,6 +216,26 @@ export function FullScreen({
     observer.observe(stage);
     return () => observer.disconnect();
   }, []);
+  // Restart: a new frame at the item's first screen. `used` is set by a press or a key in the
+  // frame; a frame that opened past the item's start can be restarted at once.
+  const [restarted, setRestarted] = useState(0);
+  const [used, setUsed] = useState(false);
+  const atStart = restarted > 0 || (!screen && !state);
+  const restart = () => {
+    setRestarted((n) => n + 1);
+    setUsed(false);
+  };
+  const hearFrame = () => {
+    try {
+      const doc = frameRef.current?.contentDocument;
+      if (!doc) return;
+      const touched = () => setUsed(true);
+      doc.addEventListener("pointerdown", touched, true);
+      doc.addEventListener("keydown", touched, true);
+    } catch {
+      // A frame that cannot be read gets Restart only when it opened past its start.
+    }
+  };
   const fills = screenWidth > 0 && item.width + SIDE * 2 > screenWidth;
   const scale = fills ? Math.min(1, screenWidth / item.width) : 1;
 
@@ -228,16 +284,26 @@ export function FullScreen({
         </div>
         {/* No Open in new tab: a tab of its own was what left the person with no way back. The
             item's own page (frame.html?item=<id>) stays, for the agent's screenshots and captures. */}
-        {share && <div className="canvas-full-end">{share}</div>}
+        {(share || used || !atStart) && (
+          <div className="canvas-full-end">
+            {(used || !atStart) && (
+              <button type="button" className="canvas-button canvas-icon-button" aria-label={labels.restart(item.name)} data-tip={labels.restartHint} onClick={restart}>
+                <RestartIcon />
+              </button>
+            )}
+            {share}
+          </div>
+        )}
       </div>
       <div ref={stageRef} className="canvas-full-stage" data-fills={fills || undefined} style={{ padding: fills ? 0 : SIDE }}>
         <div className="canvas-full-box" style={{ inlineSize: item.width * scale, blockSize: item.height * scale }}>
           {/* A new frame for each item and screen: the last one never shows under the next one's name. */}
           <iframe
-            key={`${item.id}\n${screen ?? ""}`}
+            key={`${item.id}\n${screen ?? ""}\n${state ?? ""}\n${restarted}`}
             ref={frameRef}
             className="canvas-frame"
-            {...frameSource(item.id, "page", screen)}
+            {...(atStart ? frameSource(item.id, "page") : frameSource(item.id, "page", screen, state))}
+            onLoad={hearFrame}
             title={item.name}
             width={item.width}
             height={item.height}

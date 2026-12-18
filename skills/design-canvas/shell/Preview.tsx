@@ -8,12 +8,12 @@ export const Preview = memo(function Preview({ component: Component }: { compone
 });
 
 /** Viewport items live in their own document, so breakpoints see the item size. */
-export const ItemFrame = memo(function ItemFrame({ item }: { item: CanvasItem }) {
+export const ItemFrame = memo(function ItemFrame({ item, screen, state }: { item: CanvasItem; screen?: string; state?: string }) {
   return (
     <iframe
       className="canvas-frame"
       data-canvas-frame={item.id}
-      {...frameSource(item.id, "canvas")}
+      {...frameSource(item.id, "canvas", screen, state)}
       title={item.name}
       width={item.width}
       height={item.height}

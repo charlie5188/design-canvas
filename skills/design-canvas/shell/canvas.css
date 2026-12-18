@@ -348,6 +348,18 @@ body,
     opacity: 1;
   }
 }
+/* On the board the actions keep their real size at any zoom, growing up and to the left from
+   the frame's top-right corner, as the canvas's menus and pins do. Zoomed out to see a few
+   desktop-wide items (20%), they were drawn at a fifth of their size: Restart and More were
+   5 px dots nobody could find or press. The More menu under them keeps its size with them.
+   Hidden, they still take a press, as before: a pointer over them shows them.
+   The scale makes them a layer of their own, which kept the More menu's z-index inside it, and
+   the preview drew over the menu: the layer itself sits above the preview, its pins (5), and tags. */
+.canvas-item .canvas-item-actions {
+  z-index: 6;
+  transform: scale(var(--canvas-unzoom, 1));
+  transform-origin: 100% 100%;
+}
 .canvas-item-action {
   position: relative;
   display: inline-flex;

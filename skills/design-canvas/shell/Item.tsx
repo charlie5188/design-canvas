@@ -159,6 +159,7 @@ export function CanvasItemView({
   onAsk,
   onStartHere,
   route,
+  tried,
   onRestart,
   onFlow,
   onFullScreen,
@@ -201,6 +202,8 @@ export function CanvasItemView({
   onStartHere?: (item: CanvasItem, text: string) => void;
   /** The path of the screen a plain item shows now, when a link took it past its first one (routes.ts). */
   route?: string;
+  /** The state of the screen shown that the flow view's Try chose (types.ts `states`); Restart ends it. */
+  tried?: string;
   /** Restart: the item goes back to its first screen. */
   onRestart: (id: string) => void;
   /** Opens the flow view of an item with more than one screen (FlowView.tsx). */
@@ -369,7 +372,7 @@ export function CanvasItemView({
   // The screen shown: the item's own component, or the one a link inside it led to.
   // With no route yet, the item is at its start: `start` when the agent set one (types.ts).
   const at = route ?? item.start;
-  const Shown = (at && screenAt(item, at)) || item.component;
+  const Shown = (tried && item.states?.[at ? pathPart(at) : (item.path ?? "")]?.[tried]) || (at && screenAt(item, at)) || item.component;
   // The app's router around it, when its components need one (routes.ts ScreenRouter).
   const Router = useContext(ScreenRouter);
   const screenCount = screensOf(item).length;
@@ -481,7 +484,7 @@ export function CanvasItemView({
               first, so nothing moves when it appears. They show while the item is hovered. */}
           <span className="canvas-item-actions">
             {/* Also when a link in another item brought this one to a later screen: the person did not touch it, and it is not at its start. */}
-            {(used || !!route) && (
+            {(used || !!route || !!tried) && (
               <button type="button" className="canvas-item-action" aria-label={labels.restart(item.name)} data-tip={labels.restartHint} onClick={restart}>
                 <RestartIcon />
               </button>
@@ -507,7 +510,7 @@ export function CanvasItemView({
               item={item}
               onTrash={onTrash}
               onCopyName={onCopyName}
-              onStartHere={(used || !!route) && onStartHere ? startHere : undefined}
+              onStartHere={(used || !!route || !!tried) && onStartHere ? startHere : undefined}
               onFullScreen={onFullScreen}
             />
           </span>
@@ -521,7 +524,7 @@ export function CanvasItemView({
           style={{ inlineSize: item.width, blockSize: item.height }}
         >
           {item.viewport ? (
-            <ItemFrame key={run} item={item} />
+            <ItemFrame key={`${run}\n${tried ?? ""}`} item={item} screen={tried ? route : undefined} state={tried} />
           ) : (
             // The path, query, and params are there for a router stand-in's `usePathname`,
             // `useSearchParams`, and `useParams`. A frame provides its own.
