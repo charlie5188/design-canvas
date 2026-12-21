@@ -746,7 +746,12 @@ function Picker({
     const left = fieldText && optionText ? fieldText.left - (optionText.left - frame.left) : field.left;
     // As wide as the room right of the text allows (the panel sits at the window's edge),
     // so the text stays in line; only a field too near the edge for a usable list gives that up.
-    const width = Math.max(Math.min(Math.max(field.width, 260), window.innerWidth - 8 - left), 200);
+    // A list with a size or a color beside each name needs more: there it is wider, and moves
+    // left off the line rather than cut names such as `document.body.large` to `document.bo…`.
+    const detailed = shown.some((o) => o.detail || o.swatch !== undefined);
+    const width = detailed
+      ? Math.min(Math.max(field.width, 340), window.innerWidth - 16)
+      : Math.max(Math.min(Math.max(field.width, 260), window.innerWidth - 8 - left), 200);
     // Clear of the bars at the top and bottom, which sit above the panel and its lists.
     const minTop = 66;
     const maxBottom = window.innerHeight - 76;
