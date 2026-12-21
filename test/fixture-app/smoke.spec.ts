@@ -3213,6 +3213,10 @@ test('full screen resizes the item from its sides, both ways from the middle, an
     await page.mouse.move(edge.x + edge.width / 2, edge.y + edge.height / 2)
     await page.mouse.down()
     await page.mouse.move(edge.x + edge.width / 2 + 50, edge.y + edge.height / 2, { steps: 6 })
+    // The page in the frame lays out at the new width during the drag, before anything is saved.
+    await expect
+      .poll(() => view.locator('iframe').evaluate((frame) => (frame as HTMLIFrameElement).contentDocument?.querySelector('.canvas-frame-root')?.getBoundingClientRect().width))
+      .toBe(460)
     await page.mouse.up()
     const after = (await box.boundingBox())!
     expect(Math.round(after.width)).toBe(460)
@@ -3891,10 +3895,12 @@ test('a pin stays on its element when its item is resized, in a frame too', asyn
       await page.mouse.move(edge.x + edge.width / 2 + 100, edge.y + edge.height / 2, { steps: 6 })
       await page.mouse.up()
       // The text is wider now, and the pin is at the same place in it: it went with the text.
-      // (A framed item lays out again only once its new size is saved, a moment later.)
+      // A framed item lays out again as it is dragged, as a plain one does.
       await expect.poll(async () => (await place(id)).width, { message: id, timeout: 15_000 }).toBeGreaterThan(before.width + 50)
       await expect.poll(async () => Math.abs((await place(id)).share - before.share), { message: id }).toBeLessThan(0.03)
     }
+    // The new sizes are saved once the person pauses; the reload waits for that.
+    await expect.poll(() => readFileSync(REGISTRY, 'utf8')).toMatch(/width: 4\d\d,[\s\S]*id: "phone"[^\n]*width: 4\d\d/)
     // The new places are kept. place() reads the text and then the pin, so it is asked until the
     // page is still: one read during the reload once caught the text before the camera was applied
     // and the pin after it, on GitHub's slower runner.
