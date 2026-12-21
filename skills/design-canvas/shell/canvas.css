@@ -550,6 +550,84 @@ body,
 .canvas-toolbar[data-place="top"] {
   inset-block: 16px auto;
 }
+/* The map (Minimap.tsx): the whole board small, hung under the top-right bar and as wide as it.
+   Opaque, like the bars, so the board never shows through it. It fades in and out with the zoom;
+   while faded it takes no pointer, so the canvas under it works. Its size is set from the board's
+   shape. Things on it are quiet greys; a picked version is in the pick's color. */
+.canvas-minimap {
+  position: fixed;
+  /* Under the bars (6), so the zoom menu and the Share panel open over it. */
+  z-index: 5;
+  /* 8 px under the top-right bar (16 px from the edge, 42 px tall), its right edge on the bar's. */
+  inset-block-start: 66px;
+  inset-inline-end: 16px;
+  box-sizing: border-box;
+  overflow: hidden;
+  border: 1px solid var(--canvas-border-color);
+  border-radius: var(--canvas-radius-l);
+  background: var(--canvas-surface-color);
+  box-shadow: var(--canvas-shadow-raised);
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity var(--canvas-slow) var(--canvas-ease),
+    visibility 0s linear var(--canvas-slow);
+}
+.canvas-minimap[data-shown] {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity var(--canvas-slow) var(--canvas-ease);
+}
+.canvas-minimap[data-dragging] {
+  cursor: grabbing;
+}
+.canvas-minimap-shapes {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+}
+.canvas-minimap-section {
+  fill: color-mix(in srgb, var(--canvas-text-color) 3%, transparent);
+  stroke: color-mix(in srgb, var(--canvas-text-color) 22%, transparent);
+  stroke-width: 1;
+}
+.canvas-minimap-label {
+  fill: var(--canvas-text-color);
+  font: 600 8px/1 var(--canvas-font, system-ui, sans-serif);
+  stroke: var(--canvas-surface-color);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+  paint-order: stroke;
+}
+.canvas-minimap-item {
+  fill: color-mix(in srgb, var(--canvas-text-color) 18%, transparent);
+}
+.canvas-minimap-item[data-picked] {
+  fill: var(--canvas-fill-color);
+}
+.canvas-minimap-note {
+  fill: color-mix(in srgb, #f5c400 55%, transparent);
+}
+/* The view: a thin edge in the text color and a light tint. Not blue, which is a picked version's
+   color on the map. Not rounded: it is cut off at the map's edge when the view goes past the board. */
+.canvas-minimap-view {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  box-sizing: border-box;
+  border: 1.5px solid color-mix(in srgb, var(--canvas-text-color) 75%, transparent);
+  background: color-mix(in srgb, var(--canvas-text-color) 6%, transparent);
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .canvas-minimap,
+  .canvas-minimap[data-shown] {
+    transition: none;
+  }
+}
 /* The canvas speaks in one place, the top centre: the changes waiting for the agent, and
    under them a notice for a few seconds ("Copied 2 for the agent", "Moved … to the trash ·
    Undo"). A notice often answers the bar ("1 isn't sent yet" points at Copy), so the bar
@@ -2954,11 +3032,11 @@ button.canvas-share-fold:focus-visible {
   flex-direction: column;
   /* As tall as its content, down to the tools bar's height, so on a narrow window it never
      covers the tools; as wide as its left edge was dragged. A bar is 42 px, 16 px from the
-     edge, with 8 px of air. */
-  inset-block-start: 66px;
+     edge, with 8 px of air. Under the map when it shows (Minimap.tsx). */
+  inset-block-start: calc(66px + var(--canvas-minimap-room, 0px));
   inset-inline-end: 16px;
   inline-size: var(--canvas-inspect-width, 300px);
-  max-block-size: calc(100% - 66px - 66px);
+  max-block-size: calc(100% - 66px - 66px - var(--canvas-minimap-room, 0px));
   box-sizing: border-box;
   overflow: hidden;
   border: 1px solid var(--canvas-border-color);

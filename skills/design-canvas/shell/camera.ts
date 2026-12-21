@@ -2,7 +2,7 @@
 // and when the layout is written to this browser. (Where to move it to, such as fit all or
 // reveal an item, is the board's: that needs the items' places.)
 import { useCallback, useLayoutEffect, useRef } from "react";
-import { type Camera, sanitizeCamera } from "./layout";
+import { type Camera, cameraBetween, sanitizeCamera } from "./layout";
 
 export const DEFAULT_CAMERA: Camera = { x: 48, y: 120, z: 1 };
 const SAVE_DELAY = 400;
@@ -133,11 +133,7 @@ export function useCamera({ initial, worldRef, pickRef, zoomLabelRef, viewportRe
       const step = (now: number) => {
         const part = Math.min(1, (now - start) / 260);
         const eased = 1 - (1 - part) ** 3;
-        camera.current = sanitizeCamera({
-          x: from.x + (to.x - from.x) * eased,
-          y: from.y + (to.y - from.y) * eased,
-          z: from.z + (to.z - from.z) * eased,
-        });
+        camera.current = sanitizeCamera(cameraBetween(from, to, eased));
         render();
         if (part < 1) flight.current = requestAnimationFrame(step);
         else stop();

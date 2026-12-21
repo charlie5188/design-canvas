@@ -130,6 +130,8 @@ export function InspectPanel({
       // Inside a component, not its outer box: its own parts are the component's business.
       part: !!placed && placed.root !== element,
       rows: reading.styleRows(element, preview, system, !placed || unlocked),
+      // A frame's reader from an older shell may not have it.
+      fonts: reading.typeDetails?.(element, system) ?? {},
       size: "offsetWidth" in element ? `${(element as HTMLElement).offsetWidth} × ${(element as HTMLElement).offsetHeight}` : "",
     };
     // `version` re-reads the same element after its preview changed.
@@ -189,6 +191,8 @@ export function InspectPanel({
               <Props
                 placed={read.placed}
                 types={types}
+                fonts={read.fonts}
+                swatchesFor={(name, options) => reading.propSwatches?.(read.element, system, name, options) ?? {}}
                 changed={changed.props}
                 onEdit={onEdit}
                 onPreview={onPreview}
@@ -394,6 +398,8 @@ const PLUMBING = /^(as|asChild|nativeButton|inputRef|type)$/;
 function Props({
   placed,
   types,
+  fonts,
+  swatchesFor,
   changed,
   onEdit,
   onPreview,
@@ -401,6 +407,10 @@ function Props({
 }: {
   placed: NonNullable<ReturnType<Reader["placedComponent"]>>;
   types: PropType[] | null | undefined;
+  /** Each typography style's size, line height, and weight, by name (inspect-read.ts typeDetails). */
+  fonts: Record<string, string>;
+  /** The color each value of a prop stands for, when its values are color names (inspect-read.ts propSwatches). */
+  swatchesFor: (prop: string, options: string[]) => Record<string, string>;
   changed: ReadonlyMap<string, string>;
   onEdit: (edit: InspectEdit) => void;
   onPreview: (edit: InspectEdit | null) => void;
@@ -441,6 +451,7 @@ function Props({
       {editable.map((prop) => {
         const own = set[prop.name];
         const current = own ?? (prop.boolean ? prop.default === "true" : prop.default);
+        const swatches = prop.options.length ? swatchesFor(prop.name, prop.options) : {};
         return (
           <div key={prop.name} data-changed={changed.has(prop.name) ? "" : undefined}>
             <dt>{prop.name}</dt>
@@ -449,12 +460,16 @@ function Props({
                 <Picker
                   label={prop.name}
                   current={current === undefined ? labels.inspectUnset : String(current)}
+                  swatch={current === undefined ? undefined : swatches[String(current)]}
                   selected={current === undefined ? undefined : String(current)}
                   changed={changed.has(prop.name)}
                   options={bySize(prop.options, (option) => option).map((option) => ({
                     value: option,
                     label: option,
-                    detail: option === prop.default ? labels.inspectDefaultMark : undefined,
+                    swatch: swatches[option],
+                    // A value that names a typography style (Aegis's Text `variant`) shows its size
+                    // and line height, which the name alone does not say.
+                    detail: [fonts[option], option === prop.default ? labels.inspectDefaultMark : ""].filter(Boolean).join(" · ") || undefined,
                   }))}
                   resetTo={changed.get(prop.name)}
                   onPreview={(value) => (value === null ? onPreview(null) : edit(prop, value, true))}
@@ -709,8 +724,11 @@ function Picker({
   // where the field's text is (as a macOS pop-up menu does): the pointer that opened it rests on
   // the current value, and the values a step bigger and smaller sit just above and below it, a
   // small move away to compare. It renders hidden first, to be measured, then placed before it paints.
-  // Where the room above or below is short, the list scrolls to keep the value on its line, down
-  // to a list of about seven rows; shorter than that, it gives up the line and stays usable.
+  // The list is as tall as it needs, up to all the room between the bars: a long list (the colors,
+  // the type styles) shows as much as fits instead of a short window to scroll in. It scrolls to
+  // keep the value on its line; where that cannot be done at that height (a short list near an edge),
+  // the height wins and the list moves as little as it can off the line. Before, the list kept the
+  // line by shrinking, and a field near the top opened a list of a few rows in a tall empty window.
   const armed = useRef(false);
   useLayoutEffect(() => {
     if (!open) return setPlace(null);
@@ -728,29 +746,31 @@ function Picker({
     const left = fieldText && optionText ? fieldText.left - (optionText.left - frame.left) : field.left;
     // As wide as the room right of the text allows (the panel sits at the window's edge),
     // so the text stays in line; only a field too near the edge for a usable list gives that up.
-    const width = Math.max(Math.min(Math.max(field.width, 260), window.innerWidth - 8 - left), 200);
+    // A list with a size or a color beside each name needs more: there it is wider, and moves
+    // left off the line rather than cut names such as `document.body.large` to `document.bo…`.
+    const detailed = shown.some((o) => o.detail || o.swatch !== undefined);
+    const width = detailed
+      ? Math.min(Math.max(field.width, 340), window.innerWidth - 16)
+      : Math.max(Math.min(Math.max(field.width, 260), window.innerWidth - 8 - left), 200);
     // Clear of the bars at the top and bottom, which sit above the panel and its lists.
     const minTop = 66;
     const maxBottom = window.innerHeight - 76;
     const natural = frame.height;
-    const full = Math.min(natural, 360, maxBottom - minTop);
-    const floor = Math.min(full, 204);
+    const height = Math.min(natural, maxBottom - minTop);
     // Where the list's top would be, unscrolled, for the value to sit on the field's line.
     const top0 = field.top + field.height / 2 - rowHeight / 2 - offset;
     // The scroll that puts the value in the middle of the list, when there is more than shows.
     const middle = offset + rowHeight / 2;
     const clamp = (n: number, low: number, high: number) => Math.max(low, Math.min(high, n));
-    // The tallest list that keeps the value on the line.
-    const aligned = Math.min(full, natural - Math.max(0, minTop - top0), maxBottom - Math.max(top0, minTop));
-    let height: number;
+    // The scrolls that keep the value on the line with the list between the bars.
+    const low = Math.max(0, minTop - top0);
+    const high = Math.min(natural - height, maxBottom - height - top0);
     let scroll: number;
     let top: number;
-    if (aligned >= floor) {
-      height = aligned;
-      scroll = clamp(middle - height / 2, Math.max(0, minTop - top0), Math.min(natural - height, maxBottom - height - top0));
+    if (low <= high) {
+      scroll = clamp(middle - height / 2, low, high);
       top = top0 + scroll;
     } else {
-      height = floor;
       scroll = clamp(middle - height / 2, 0, natural - height);
       top = clamp(top0 + scroll, minTop, maxBottom - height);
     }
@@ -884,10 +904,11 @@ function Picker({
                 onPointerEnter={() => armed.current && show(index)}
                 onClick={() => choose(option.value)}
               >
-                {option.swatch !== undefined && <span className="canvas-inspect-swatch" style={{ background: option.swatch }} aria-hidden="true" />}
                 {option.reset && <Icon name="arrow-back-up" />}
                 <span className="canvas-inspect-option-text">{option.reset ? option.label : breakable(option.short ?? option.label)}</span>
                 {option.detail && <span className="canvas-subtle">{option.detail}</span>}
+                {/* At the right, where a text style's size is: what a name stands for sits after the name. */}
+                {option.swatch !== undefined && <span className="canvas-inspect-swatch" style={{ background: option.swatch }} aria-hidden="true" />}
               </li>
             ))}
             {!shown.length && <li className="canvas-subtle">{labels.inspectNoMatch}</li>}

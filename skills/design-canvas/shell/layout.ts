@@ -66,16 +66,45 @@ export function zoomAt(camera: Camera, factor: number, px: number, py: number): 
   return { x: px - worldX * z, y: py - worldY * z, z };
 }
 
-/** The camera that shows `bounds` whole and centred. `max` caps the zoom: fit all stops at 100%, a zoom to an area may go further. */
-export function fitBounds(bounds: Bounds, width: number, height: number, padding = 48, max = 1): Camera {
+/** Room at the view's edges that a panel over the canvas covers, in screen pixels. */
+export type Insets = { top: number; right: number; bottom: number; left: number };
+export const NO_INSETS: Insets = { top: 0, right: 0, bottom: 0, left: 0 };
+
+/**
+ * The camera that shows `bounds` whole and centred. `max` caps the zoom: fit all stops at 100%, a
+ * zoom to an area may go further. `insets` is the part of the view a panel covers (the Inspect
+ * panel): the bounds fit, and are centred, in what is left, so nothing lands under the panel.
+ */
+export function fitBounds(bounds: Bounds, width: number, height: number, padding = 48, max = 1, insets: Insets = NO_INSETS): Camera {
   const w = Math.max(1, bounds.maxX - bounds.minX);
   const h = Math.max(1, bounds.maxY - bounds.minY);
-  const z = clampZoom(Math.min((width - padding * 2) / w, (height - padding * 2) / h, max));
+  const roomW = Math.max(1, width - insets.left - insets.right);
+  const roomH = Math.max(1, height - insets.top - insets.bottom);
+  const z = clampZoom(Math.min((roomW - padding * 2) / w, (roomH - padding * 2) / h, max));
   return {
-    x: (width - w * z) / 2 - bounds.minX * z,
-    y: (height - h * z) / 2 - bounds.minY * z,
+    x: insets.left + (roomW - w * z) / 2 - bounds.minX * z,
+    y: insets.top + (roomH - h * z) / 2 - bounds.minY * z,
     z,
   };
+}
+
+/**
+ * The camera part `t` (0 to 1) of the way from `from` to `to`, for a glide. The zoom moves in
+ * equal ratios, not equal steps: from 10% to 100% it passes 32% halfway, so zooming in and out
+ * feel the same speed. A plain average spent most of the glide near the larger zoom, and a
+ * zoom-out seemed to jump at the start. Every point moves about the one screen point the two
+ * cameras share, the way a pinch moves about the fingers, so nothing swings sideways and back.
+ * With the same zoom at both ends it is a straight pan.
+ */
+export function cameraBetween(from: Camera, to: Camera, t: number): Camera {
+  if (t <= 0) return from;
+  if (t >= 1) return to;
+  const z = from.z * (to.z / from.z) ** t;
+  if (Math.abs(to.z - from.z) < 1e-6) return { x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t, z };
+  // The screen point that shows the same canvas point in both: from.x + w * from.z = to.x + w * to.z.
+  const px = (to.x * from.z - from.x * to.z) / (from.z - to.z);
+  const py = (to.y * from.z - from.y * to.z) / (from.z - to.z);
+  return { x: px - (px - from.x) * (z / from.z), y: py - (py - from.y) * (z / from.z), z };
 }
 
 const validCamera = (value: unknown): Camera | undefined => {

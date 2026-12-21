@@ -442,8 +442,14 @@ test('a pick draws the path through every round, with the reasons on its lines, 
     await page.mouse.move(grip.x + 120, grip.y + 40, { steps: 6 })
     await expect.poll(() => line.getAttribute('d')).not.toBe(resting)
     await page.mouse.up()
-    // A pick in another family keeps D's mark.
-    await page.getByRole('button', { name: 'Pick Far away as the answer' }).click()
+    // A pick in another family keeps D's mark. Far away is off screen to the top right, where the
+    // map would cover its actions: a person pans it to the middle first, and so does the test.
+    const pickFar = page.getByRole('button', { name: 'Pick Far away as the answer' })
+    const farBox = (await pickFar.boundingBox())!
+    const view = page.viewportSize()!
+    await page.mouse.move(view.width / 2, view.height / 2)
+    await page.mouse.wheel(farBox.x - view.width / 2, farBox.y - view.height / 2)
+    await pickFar.click()
     await expect.poll(() => entryOf('far')).toContain('picked: true')
     expect(entryOf('d')).toContain('picked: true')
     expect(errors).toEqual([])
