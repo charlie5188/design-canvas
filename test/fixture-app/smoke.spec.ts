@@ -3899,8 +3899,13 @@ test('a pin stays on its element when its item is resized, in a frame too', asyn
       await expect.poll(async () => (await place(id)).width, { message: id, timeout: 15_000 }).toBeGreaterThan(before.width + 50)
       await expect.poll(async () => Math.abs((await place(id)).share - before.share), { message: id }).toBeLessThan(0.03)
     }
-    // The new sizes are saved once the person pauses; the reload waits for that.
-    await expect.poll(() => readFileSync(REGISTRY, 'utf8')).toMatch(/width: 4\d\d,[\s\S]*id: "phone"[^\n]*width: 4\d\d/)
+    // The new sizes are saved once the person pauses, and the reload waits until the dev server
+    // serves them: on GitHub's slower runner it still served the old registry for a moment after
+    // the write, and the reload showed the old sizes.
+    // Both entries, as the file has them and as the server compiles them (one field to a line).
+    const resized = /id: "example"[^}]*width: 4\d\d[\s\S]*id: "phone"[^}]*width: 4\d\d/
+    await expect.poll(() => readFileSync(REGISTRY, 'utf8')).toMatch(resized)
+    await expect.poll(async () => (await (await page.request.get('/registry.tsx')).text()).match(resized) !== null, { timeout: 15_000 }).toBe(true)
     // The new places are kept. place() reads the text and then the pin, so it is asked until the
     // page is still: one read during the reload once caught the text before the camera was applied
     // and the pin after it, on GitHub's slower runner.
