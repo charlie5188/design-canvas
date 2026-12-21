@@ -1,7 +1,7 @@
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { frameSource } from "./bridge";
 import { describeElement, pickElement } from "./dom";
-import { Icon } from "./icons";
+import { Icon, StatesIcon } from "./icons";
 import { labels } from "./labels";
 import { ZoomMenu } from "./Zoom";
 import { namedSteps, opensNewTab, pathOf, RouteContext, type Screen, screenIndex, screensOf, stateCount } from "./routes";
@@ -30,8 +30,17 @@ import type { CanvasItem } from "./types";
 //   that code makes (a router call in a click handler) cannot be read without running it: the
 //   agent names it in the registry (`steps`), so the arrow and the layout are right from the
 //   start; else it gets an arrow once the person has made that step in the item (`learned`).
-// - A screen shown in another state keeps the arrows of its first state, so nothing moves; an
-//   arrow whose control that state does not have is dimmed.
+// - Every state of a screen (types.ts `states`) is laid out under it, in a column, named, so the
+//   whole design is seen at once, for a handoff or a review: the flow reads left to right, its
+//   conditions top to bottom, as a component's variants do in a design tool. The arrows join the
+//   screens as they first render, at the top of each column. A row is as tall as its longest
+//   column, so a branch below never runs into the states above it. This replaced a menu on each
+//   screen that showed one state at a time, and full screen's All states: two places to look.
+// - An item's languages (items `of` it, which are not on the board) are a switch in the bar: they
+//   change every screen, so they swap the whole flow in place, and its line breaks and text length
+//   are compared by switching back and forth at the same spot. Laying out every screen × state ×
+//   language at once would be too large to read. While a language shows, notes are not taken or
+//   shown: they belong to the original's screens.
 // - The main path runs left to right in the order the registry lists the screens, which is
 //   the order a person goes through them. A screen that its previous one does not lead to,
 //   but an earlier one does, is a branch (checkout fails, a form has an error): it sits in a
@@ -54,6 +63,13 @@ const CHROME = 230;
 /** Room beside the screens (the row's padding), and between two of them (an arrow). */
 const SIDES = 96;
 const GAP = 120;
+/**
+ * Around a screen and its states: a panel behind them, so the column reads as one screen in
+ * several states, not as more screens. Arrows start and end outside it.
+ */
+const PANEL = 14;
+/** Above each state under a screen: its name row and some room to set it apart from the one above. */
+const STACK = 64;
 /** Between two rows: room for an arrow down and its words. */
 const ROW_GAP = 96;
 /** The room over a screen for its name row: the row (24) and the gap under it (8), as drawn, and room for the row to grow (below). */
@@ -75,6 +91,8 @@ const MIN_ZOOM = 0.1;
 const MAX_ZOOM = 2;
 /** One press of a zoom button or key. */
 const ZOOM_STEP = 1.25;
+/** The room the bars take at the top and the bottom of the view. */
+const BARS = 48;
 /** Around a screen the view glides to: clear of the bars at the top and the bottom. */
 const FOCUS_X = 48;
 const FOCUS_Y = 76;
@@ -84,7 +102,8 @@ const CHAR = 6.6;
 const GAPS_SHARE = 0.4;
 
 type Place = { row: number; col: number };
-type Box = { x: number; y: number; w: number; h: number; row: number; col: number };
+/** A screen's place, `h` its own height and `sh` that of its column with its states under it. */
+type Box = { x: number; y: number; w: number; h: number; sh: number; row: number; col: number };
 
 /**
  * Where each screen sits: a row (0 is the main path) and a column. See the comment at the top.
@@ -122,6 +141,9 @@ function Shown({ screen, state }: { screen: Screen; state?: string }) {
   const Component = (state && screen.states.find(([name]) => name === state)?.[1]) || screen.component;
   return <Component />;
 }
+
+/** One screen or one of its states, as drawn. */
+const tileKey = (index: number, state?: string) => `${index}\n${state ?? ""}`;
 
 /** A step from one screen to another, and the words on the control that makes it. */
 export type FlowStep = { from: number; to: number; label?: string };
@@ -168,8 +190,11 @@ export function FlowView({
   noteOpen,
   onCloseNote,
   onClose,
+  languages = [],
 }: {
   item: CanvasItem;
+  /** The item in other languages (`of` it): a switch in the bar swaps the whole flow to one. */
+  languages?: CanvasItem[];
   /** The screen the item shows now. */
   current: number;
   /** Steps the person made in the item, as screen indexes. */
@@ -192,7 +217,19 @@ export function FlowView({
   onCloseNote: () => void;
   onClose: () => void;
 }) {
+  // The language shown: the original ("") or one of `languages`, by id.
+  const [lang, setLang] = useState("");
+  const shownItem = languages.find((language) => language.id === lang) ?? item;
+  const langName = (language: CanvasItem) => (language.name.startsWith(`${item.name} · `) ? language.name.slice(item.name.length + 3) : language.name);
+  // The layout is the original's, whatever the language: switching keeps every screen and state
+  // where it was, so the two are compared at the same spot. A screen or state the language does
+  // not have keeps its place, marked as missing, instead of closing up the column.
   const screens = screensOf(item);
+  const shownScreens = screensOf(shownItem);
+  const inLanguage = (index: number, state?: string): Screen | undefined => {
+    const own = lang ? shownScreens.find((screen) => screen.path === screens[index]?.path) : screens[index];
+    return own && (!state || own.states.some(([name]) => name === state)) ? own : undefined;
+  };
   const [size, setSize] = useState(() => ({ w: window.innerWidth, h: window.innerHeight }));
   // The whole flow fits the window when it can, so it reads at a glance; past MIN_SCALE it scrolls.
   const fitWidth = (size.w - SIDES - GAP * (screens.length - 1)) / (screens.length * item.width);
@@ -207,14 +244,12 @@ export function FlowView({
   const [asking, setAsking] = useState(false);
   const askingRef = useRef(asking);
   askingRef.current = asking;
-  const lives = useRef<(HTMLElement | null)[]>([]);
-  // The state each screen shows, by name; none is its first state. Switched in place, as a
-  // variant is in a design tool. Nothing is saved: the view opens on the first states.
-  const [shown, setShown] = useState<Record<number, string>>({});
+  // Every screen and state drawn, by `tileKey`.
+  const lives = useRef<Record<string, HTMLElement | null>>({});
   const pickRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     // Set as a property: React 18 does not know the `inert` attribute, and React 19 reads `inert=""` as off.
-    for (const live of lives.current) if (live) live.inert = !asking;
+    for (const live of Object.values(lives.current)) if (live) live.inert = !asking;
     if (!asking && pickRef.current) pickRef.current.hidden = true;
   });
   // The camera over the row: `z` multiplies the layout's own scale, so 1 is the size the row
@@ -224,7 +259,7 @@ export function FlowView({
   camRef.current = cam;
   // The screen a click brought close; a second click on it goes back to the whole flow. Any other
   // move of the view lets go of it.
-  const [focused, setFocused] = useState<number | null>(null);
+  const [focused, setFocused] = useState<string | null>(null);
   const fitted = useRef(false);
   // The words on arrows read at 12px at the zoom the view opens at, which shows the whole flow,
   // and keep that size zoomed in further (see the top). The zoom the view opened at.
@@ -244,8 +279,11 @@ export function FlowView({
     const stage = stageRef.current;
     const row = rowRef.current;
     if (!stage || !row) return { x: 0, y: 0, z: 1 };
-    const z = Math.min(1, stage.clientWidth / row.offsetWidth, stage.clientHeight / row.offsetHeight);
-    return { x: (stage.clientWidth - row.offsetWidth * z) / 2, y: Math.max(0, (stage.clientHeight - row.offsetHeight * z) / 2), z };
+    // Clear of the bars at the top and the bottom: a column of states makes the layout tall, and
+    // its first names went under the top bar.
+    const room = stage.clientHeight - 2 * BARS;
+    const z = Math.min(1, stage.clientWidth / row.offsetWidth, room / row.offsetHeight);
+    return { x: (stage.clientWidth - row.offsetWidth * z) / 2, y: BARS + Math.max(0, (room - row.offsetHeight * z) / 2), z };
   }, []);
   /** Zooms by `factor` about a point on the stage, which stays where it is. */
   const zoomAt = useCallback(
@@ -357,17 +395,10 @@ export function FlowView({
   const dragged = useRef(false);
 
   /** Where each screen's links lead, read from the screens as they render. A frame's are read once it loads. */
-  // Read from each screen's first state only: the flow's steps are those of its screens as they
-  // first render, and switching a screen to another state (an error that has no link on) must
-  // not move a screen or take an arrow away. A screen shown in another state keeps the steps
-  // read from its first.
+  // Read from each screen as it first renders (the top of its column), not from its states: the
+  // flow's steps are those of its screens.
   const stepsOf = useRef<Record<number, Edge[]>>({});
-  const shownRef = useRef<Record<number, string>>({});
-  // What a screen shown in another state offers: the screens its links lead to, and the words on
-  // its controls. An arrow from it that neither names is dimmed: that state has no such control.
-  const [offers, setOffers] = useState<Record<number, { to: number[]; words: string[] }>>({});
   const readLinks = useCallback(() => {
-    const offered: Record<number, { to: number[]; words: string[] }> = {};
     boxes.current.forEach((box, from) => {
       const frame = box?.querySelector("iframe");
       let root: ParentNode | null | undefined = box;
@@ -377,18 +408,6 @@ export function FlowView({
         } catch {
           root = null;
         }
-      }
-      if (shownRef.current[from]) {
-        const to = new Set<number>();
-        const words = new Set<string>();
-        for (const control of root?.querySelectorAll(CONTROLS) ?? []) {
-          const said = controlWords(control);
-          if (said) words.add(said);
-          const path = control.matches("a[href]") && !opensNewTab(control) ? pathOf(control.getAttribute("href") ?? "") : null;
-          if (path && screenIndex(item, path) >= 0) to.add(screenIndex(item, path));
-        }
-        offered[from] = { to: [...to], words: [...words] };
-        return;
       }
       const found: Edge[] = [];
       for (const anchor of root?.querySelectorAll("a[href]") ?? []) {
@@ -401,10 +420,8 @@ export function FlowView({
     });
     const all = Object.values(stepsOf.current).flat();
     setLinked((was) => (JSON.stringify(was) === JSON.stringify(all) ? was : all));
-    setOffers((was) => (JSON.stringify(was) === JSON.stringify(offered) ? was : offered));
   }, [item]);
 
-  shownRef.current = shown;
   const measure = readLinks;
 
   useLayoutEffect(() => {
@@ -413,20 +430,21 @@ export function FlowView({
     const timers = [100, 600, 1500].map((ms) => window.setTimeout(measure, ms));
     return () => timers.forEach(window.clearTimeout);
   }, [measure]);
-  // A state switched in place is read at once; a frame's, once it loads (onLoad).
-  useLayoutEffect(() => measure(), [measure, shown]);
+  // Another language is read again.
+  useLayoutEffect(() => measure(), [measure, lang]);
 
   /**
    * What a click with the Ask agent tool asks about: an element of a plain item's screen, or a
    * screen as a whole (its frame, its empty part, or a frame item's screen). Null off the screens.
    */
-  const askTarget = (target: Element): { index: number; element: Element | null; box: Element } | null => {
+  const askTarget = (target: Element): { index: number; state?: string; element: Element | null; box: Element } | null => {
     const frame = target.closest<HTMLElement>(".canvas-flow-frame");
     if (!frame || target.closest(".canvas-pin, .canvas-annotation-card")) return null;
     const index = Number(frame.dataset.index);
-    const live = lives.current[index];
+    const state = frame.dataset.state || undefined;
+    const live = lives.current[tileKey(index, state)];
     const element = live && !item.viewport && target !== live ? pickElement(target, live.firstElementChild ?? live) : null;
-    return { index, element, box: element ?? frame };
+    return { index, state, element, box: element ?? frame };
   };
 
   // A link's own words win; a step the registry names is next, as the agent wrote it from the code;
@@ -440,11 +458,6 @@ export function FlowView({
   ].filter(
     (e) => e.from < screens.length && e.to < screens.length,
   );
-  /** An arrow from a screen shown in another state, whose control that state does not have. */
-  const absent = (e: Edge) => {
-    const offer = shown[e.from] ? offers[e.from] : undefined;
-    return !!offer && !offer.to.includes(e.to) && !(e.label && offer.words.includes(e.label));
-  };
   const w = item.width * scale;
   const h = item.height * scale;
   // While the view settles, the layout follows the steps found; then it holds.
@@ -455,12 +468,18 @@ export function FlowView({
     setPlaces((was) => (JSON.stringify(was) === JSON.stringify(next) ? was : next));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stepsKey, screens.length]);
-  const rows = Math.max(...places.map((p) => p.row)) + 1;
-  const cols = Math.max(...places.map((p) => p.col)) + 1;
-  const lanes = edges.filter((e) => route(places, e) === "loop").length;
-  const overLanes = edges.filter((e) => route(places, e) === "over").length;
-  const top = PAD_Y + (overLanes ? 16 + overLanes * LANE : 0);
-  const height = top + PAD_Y + rows * (HEAD + h) + (rows - 1) * ROW_GAP + (lanes ? 16 + lanes * LANE : 0);
+  // A language with other screens than the original's is laid out afresh.
+  const placed = places.length === screens.length ? places : placeScreens(screens.length, edges);
+  const rows = Math.max(...placed.map((p) => p.row)) + 1;
+  const cols = Math.max(...placed.map((p) => p.col)) + 1;
+  // Each screen's column: the screen, then its states under it. A row is as tall as its tallest column.
+  const stackOf = (index: number) => h + (screens[index]?.states.length ?? 0) * (STACK + h);
+  const rowHeights = Array.from({ length: rows }, (_, row) => HEAD + Math.max(h, ...placed.flatMap((p, index) => (p.row === row ? [stackOf(index)] : []))));
+  const rowTop = (row: number) => rowHeights.slice(0, row).reduce((sum, rh) => sum + rh + ROW_GAP, 0);
+  const lanes = edges.filter((e) => route(placed, e) === "loop").length;
+  const overLanes = edges.filter((e) => route(placed, e) === "over").length;
+  const top = PAD_Y + PANEL + (overLanes ? 16 + overLanes * LANE : 0);
+  const height = top + PAD_Y + PANEL + rowTop(rows - 1) + rowHeights[rows - 1]! + (lanes ? 16 + lanes * LANE : 0);
   // The words between two screens need GAP on screen at the zoom the view opens at. A flow wider
   // than the window opens zoomed out, which narrows the gaps under its words: then each gap grows
   // so it is still `room` wide on screen. That is the zoom fitCam finds, worked out beforehand:
@@ -470,11 +489,12 @@ export function FlowView({
   const openZoom = Math.min(1, size.h / height, (size.w - (cols - 1) * room) / (PAD_X * 2 + cols * w));
   const gap = Math.max(GAP, room / Math.max(openZoom, 0.05));
   const lineChars = Math.max(8, Math.min(SHORT_LINE, Math.floor((room - 12) / CHAR)));
-  const boxesAt: Box[] = places.map((p) => ({
+  const boxesAt: Box[] = placed.map((p, index) => ({
     x: PAD_X + p.col * (w + gap),
-    y: top + p.row * (HEAD + h + ROW_GAP) + HEAD,
+    y: top + rowTop(p.row) + HEAD,
     w,
     h,
+    sh: stackOf(index),
     row: p.row,
     col: p.col,
   }));
@@ -491,15 +511,14 @@ export function FlowView({
    * Glides to one screen, with its name row, as large as fits between the bars, real size at most;
    * on the screen it is at, back to the whole flow.
    */
-  const focusScreen = (index: number) => {
+  const focusScreen = (key: string, box: { x: number; y: number; w: number; h: number }) => {
     const stage = stageRef.current;
-    const box = boxesAt[index];
-    if (!stage || !box) return;
-    if (focused === index) {
+    if (!stage) return;
+    if (focused === key) {
       setFocused(null);
       return flyTo(fitCam());
     }
-    setFocused(index);
+    setFocused(key);
     const boxTop = box.y - HEAD;
     const boxHeight = box.h + HEAD;
     const fit = Math.min((stage.clientWidth - 2 * FOCUS_X) / box.w, (stage.clientHeight - 2 * FOCUS_Y) / boxHeight);
@@ -516,6 +535,95 @@ export function FlowView({
     setLabelZoom(fit.z);
   }, [fitCam, width, height]);
 
+  /**
+   * One screen, or one of its states under it: its name row (the screen's path, or the state's
+   * name) with Try and Ask, and the screen drawn live, inert, at the layout's scale.
+   */
+  const tile = (index: number, screen: Screen, state: string | undefined, x: number, y: number) => {
+    const key = tileKey(index, state);
+    const name = state ?? (screen.path || labels.firstScreen);
+    const own = inLanguage(index, state);
+    return (
+      <div
+        key={`${shownItem.id}\n${key}`}
+        className="canvas-flow-screen"
+        data-current={(!state && index === current) || undefined}
+        data-state={state}
+        data-row={placed[index]?.row}
+        style={{ left: x, top: y - HEAD_ROW, inlineSize: w }}
+      >
+        <div className="canvas-flow-head">
+          {state && <StatesIcon />}
+          <span className="canvas-flow-path" title={name}>
+            {name}
+          </span>
+          <span className="canvas-item-actions">
+            {/* Trying a screen is done on the canvas, where the item is live: this leaves the view. */}
+            {!lang && (
+              <button type="button" className="canvas-item-action" aria-label={labels.tryScreen(name)} data-tip={labels.tryScreenHint} onClick={() => onOpen(index, state)}>
+                <Icon name="click" />
+              </button>
+            )}
+            {onAsk && !lang && (
+              <button type="button" className="canvas-item-action" aria-label={labels.askScreen(name)} data-tip={labels.askScreenHint} onClick={() => onAsk(index, state)}>
+                <Icon name="message-circle" />
+              </button>
+            )}
+          </span>
+        </div>
+        {/* The frame holds the screen, and beside it what must not be cut at its edge: the pins
+            and their notes. The box inside it clips the screen. */}
+        <span
+          ref={
+            state
+              ? undefined
+              : (element) => {
+                  boxes.current[index] = element;
+                }
+          }
+          className="canvas-flow-frame"
+          data-index={index}
+          data-state={state}
+          style={{ inlineSize: w, blockSize: h }}
+        >
+          <span className="canvas-flow-box">
+            {/* Inert: a screen here is a picture of the step, and a press on it brings it close. */}
+            <span
+              ref={(element) => {
+                lives.current[key] = element;
+                if (element) element.inert = !askingRef.current;
+              }}
+              className="canvas-flow-live"
+              style={{ inlineSize: item.width, blockSize: item.height, transform: `scale(${scale})` }}
+            >
+              {!own ? (
+                <span className="canvas-flow-missing">{labels.notInLanguage(langName(shownItem))}</span>
+              ) : item.viewport ? (
+                <iframe className="canvas-frame" {...frameSource(shownItem.id, "flow", screen.path || undefined, state)} title={name} width={item.width} height={item.height} onLoad={state ? undefined : measure} />
+              ) : (
+                <RouteContext.Provider value={screen.path || null}>
+                  <Shown screen={own} state={state} />
+                </RouteContext.Provider>
+              )}
+            </span>
+            {/* Over the screen, not around it: a screen has buttons of its own, and a button may not hold one.
+                Not while asking: then a click on the screen asks. */}
+            {!asking && (
+              <button
+                type="button"
+                className="canvas-flow-open"
+                data-focused={focused === key || undefined}
+                aria-label={focused === key ? labels.showWholeFlow : labels.zoomToScreen(name)}
+                onClick={() => focusScreen(key, { x, y, w, h })}
+              />
+            )}
+          </span>
+          {!lang && pinsFor(index, scale, state)}
+        </span>
+      </div>
+    );
+  };
+
   return (
     <div className="canvas-flow" role="dialog" aria-modal="true" aria-label={labels.flowOf(item.name)}>
       {/* The same controls as the canvas, in the same places: where this is at the top left,
@@ -529,10 +637,22 @@ export function FlowView({
         <span className="canvas-flow-count">
           {[labels.screens(screens.length), stateCount(item) ? labels.states(stateCount(item)) : ""].filter(Boolean).join(" · ")}
         </span>
+        {languages.length > 0 && (
+          <span className="canvas-flow-states canvas-flow-lang">
+            <select aria-label={labels.flowLanguage} value={lang} onChange={(event) => setLang(event.target.value)}>
+              <option value="">{labels.originalLanguage}</option>
+              {languages.map((language) => (
+                <option key={language.id} value={language.id}>
+                  {langName(language)}
+                </option>
+              ))}
+            </select>
+          </span>
+        )}
         {/* A flow brings up remarks about the steps themselves (drop one, change the order), not
             about one element: so the view asks about a screen, or the whole flow, and no more.
             Notes about the whole flow hang under the button that makes them. */}
-        {onAsk && (
+        {onAsk && !lang && (
           <span className="canvas-flow-ask-flow">
             <button type="button" className="canvas-item-action" aria-label={labels.askFlow(item.name)} data-tip={labels.askFlowHint} onClick={() => onAsk(null)}>
               <Icon name="message-circle" />
@@ -541,7 +661,7 @@ export function FlowView({
           </span>
         )}
       </div>
-      {onAsk && (
+      {onAsk && !lang && (
         <div className="canvas-toolbar" data-place="tools" role="toolbar" aria-label={labels.toolsBar}>
           <button
             type="button"
@@ -643,12 +763,13 @@ export function FlowView({
           event.preventDefault();
           event.stopPropagation();
           if (pickRef.current) pickRef.current.hidden = true;
-          const state = shown[hit.index];
+          const state = hit.state;
+          const hitLive = lives.current[tileKey(hit.index, state)]!;
           if (!hit.element || !onAskElement) return onAsk?.(hit.index, state);
-          const live = lives.current[hit.index]!.getBoundingClientRect();
+          const live = hitLive.getBoundingClientRect();
           // The point in the item's own pixels: the screen is drawn at `scale`, through the camera.
           const unit = scale * camRef.current.z;
-          onAskElement(hit.index, describeElement(hit.element, lives.current[hit.index]!), (event.clientX - live.left) / unit, (event.clientY - live.top) / unit, state);
+          onAskElement(hit.index, describeElement(hit.element, hitLive), (event.clientX - live.left) / unit, (event.clientY - live.top) / unit, state);
         }}
         onPointerCancel={() => {
           drag.current = null;
@@ -670,112 +791,22 @@ export function FlowView({
             } as CSSProperties
           }
         >
-          {screens.map((screen, index) => (
-            <div
-              key={screen.path || "start"}
-              className="canvas-flow-screen"
-              data-current={index === current || undefined}
-              data-row={places[index]?.row}
-              style={{ left: boxesAt[index]?.x, top: (boxesAt[index]?.y ?? 0) - HEAD_ROW, inlineSize: w }}
-            >
-              {/* Named and asked about as an item is: its name, and its actions at the right while hovered. */}
-              <div className="canvas-flow-head">
-                <span className="canvas-flow-path" title={screen.path || labels.firstScreen}>{screen.path || labels.firstScreen}</span>
-                {/* The screen's states, as a variant is chosen in a design tool. A menu, not a row of
-                    buttons: it fits beside the name however many states there are. */}
-                {screen.states.length > 0 && (
-                  <span className="canvas-flow-states">
-                    <select
-                      aria-label={labels.statesOf(screen.path || labels.firstScreen)}
-                      value={shown[index] ?? ""}
-                      onChange={(event) =>
-                        setShown((was) => {
-                          const next = { ...was };
-                          if (event.target.value) next[index] = event.target.value;
-                          else delete next[index];
-                          return next;
-                        })
-                      }
-                    >
-                      <option value="">{labels.stateDefault}</option>
-                      {screen.states.map(([name]) => (
-                        <option key={name} value={name}>
-                          {name}
-                        </option>
-                      ))}
-                    </select>
-                    <Icon name="stack-2" size={14} />
-                  </span>
-                )}
-                <span className="canvas-item-actions">
-                  {/* Trying a screen is done on the canvas, where the item is live: this leaves the view. */}
-                  <button
-                    type="button"
-                    className="canvas-item-action"
-                    aria-label={labels.tryScreen(screen.path || labels.firstScreen)}
-                    data-tip={labels.tryScreenHint}
-                    onClick={() => onOpen(index, shown[index])}
-                  >
-                    <Icon name="click" />
-                  </button>
-                  {onAsk && (
-                    <button
-                      type="button"
-                      className="canvas-item-action"
-                      aria-label={labels.askScreen(screen.path || labels.firstScreen)}
-                      data-tip={labels.askScreenHint}
-                      onClick={() => onAsk(index, shown[index])}
-                    >
-                      <Icon name="message-circle" />
-                    </button>
-                  )}
-                </span>
-              </div>
-              {/* The frame holds the screen, and beside it what must not be cut at its edge: the pins
-                  and their notes, and the Ask button. The box inside it clips the screen. */}
-              <span
-                ref={(element) => {
-                  boxes.current[index] = element;
-                }}
-                className="canvas-flow-frame"
-                data-index={index}
-                style={{ inlineSize: w, blockSize: h }}
-              >
-                <span className="canvas-flow-box">
-                {/* Inert: a screen here is a picture of the step, and a press on it brings it close. */}
-                <span
-                  ref={(element) => {
-                    lives.current[index] = element;
-                    if (element) element.inert = !askingRef.current;
-                  }}
-                  className="canvas-flow-live" style={{ inlineSize: item.width, blockSize: item.height, transform: `scale(${scale})` }}>
-                  {item.viewport ? (
-                    // Keyed by its state: a shared file's frame reads its state from its name, and a
-                    // new name alone never loads the frame again, so the screen kept its first state.
-                    <iframe key={shown[index] ?? ""} className="canvas-frame" {...frameSource(item.id, "flow", screen.path || undefined, shown[index])} title={screen.path || labels.firstScreen} width={item.width} height={item.height} onLoad={measure} />
-                  ) : (
-                    <RouteContext.Provider value={screen.path || null}>
-                      <Shown screen={screen} state={shown[index]} />
-                    </RouteContext.Provider>
-                  )}
-                </span>
-                {/* Over the screen, not around it: a screen has buttons of its own, and a button may not hold one.
-                    Not while asking: then a click on the screen asks. */}
-                {!asking && (
-                  <button
-                    type="button"
-                    className="canvas-flow-open"
-                    data-focused={focused === index || undefined}
-                    aria-label={focused === index ? labels.showWholeFlow : labels.zoomToScreen(screen.path || labels.firstScreen)}
-                    onClick={() => focusScreen(index)}
-                  />
-                )}
-                </span>
-                {pinsFor(index, scale, shown[index])}
-              </span>
-            </div>
-          ))}
-          <Arrows edges={edges} absent={absent} layout={boxesAt} places={places} gap={gap} lineChars={lineChars} unzoom={1 / cam.z} label={wordsUnit} />
+          {screens.flatMap((screen, index) => {
+            const box = boxesAt[index];
+            if (!box) return [];
+            const tiles = [undefined, ...screen.states.map(([name]) => name)].map((state, n) => tile(index, screen, state, box.x, box.y + n * (STACK + h)));
+            if (!screen.states.length) return tiles;
+            return [
+              <div
+                key={`${shownItem.id}\n${index}\npanel`}
+                className="canvas-flow-stack"
+                aria-hidden="true"
+                style={{ left: box.x - PANEL, top: box.y - HEAD_ROW - PANEL, inlineSize: box.w + PANEL * 2, blockSize: box.sh + HEAD_ROW + PANEL * 2 }}
+              />,
+              ...tiles,
+            ];
+          })}
+          <Arrows edges={edges} layout={boxesAt} places={placed} gap={gap} lineChars={lineChars} unzoom={1 / cam.z} label={wordsUnit} />
         </div>
       </div>
     </div>
@@ -804,7 +835,6 @@ function route(places: readonly Place[], step: { from: number; to: number }): "n
  */
 function Arrows({
   edges,
-  absent,
   layout,
   places,
   gap,
@@ -813,8 +843,6 @@ function Arrows({
   label: unit,
 }: {
   edges: Edge[];
-  /** An arrow whose control the state shown does not have: drawn dimmed. */
-  absent: (edge: Edge) => boolean;
   layout: Box[];
   places: readonly Place[];
   /** Between two screens in a row. */
@@ -827,7 +855,8 @@ function Arrows({
   label: number;
 }) {
   if (layout.length < 2) return null;
-  const bottom = Math.max(...layout.map((b) => b.y + b.h));
+  // Arrows that run below a screen leave from under its column, past its states.
+  const bottom = Math.max(...layout.map((b) => b.y + b.sh)) + PANEL;
   const oneRow = layout.every((b) => b.row === 0);
   // Lanes go to the shorter loops first, so a loop sits inside the longer ones and none cross.
   const laneOf = new Map<Edge, number>();
@@ -857,12 +886,11 @@ function Arrows({
         const key = `${from}-${to}`;
         const kind = route(places, edge);
         const text = label && labels.flowStep(label);
-        const dim = absent(edge) || undefined;
         if (kind === "next") {
           const y = a.y + a.h / 2;
           return (
-            <g key={key} data-absent={dim}>
-              <path d={`M${a.x + a.w + 6} ${y}H${b.x - 6}`} markerEnd="url(#canvas-flow-head)" />
+            <g key={key}>
+              <path d={`M${a.x + a.w + PANEL + 4} ${y}H${b.x - PANEL - 4}`} markerEnd="url(#canvas-flow-head)" />
               {/* Between two screens there is little room: a long label takes two lines, above the arrow. */}
               {text &&
                 lines(text, lineChars, lineChars < 14 ? 3 : 2)
@@ -878,12 +906,12 @@ function Arrows({
           const shift = a.col === b.col ? (down ? -10 : 10) : 0;
           const x1 = a.x + a.w / 2 + shift;
           const x2 = b.x + b.w / 2 + shift;
-          const y1 = down ? a.y + a.h + 4 : a.y - HEAD - 4;
-          const y2 = down ? b.y - HEAD - 6 : b.y + b.h + 6;
+          const y1 = down ? a.y + a.sh + PANEL + 4 : a.y - HEAD - PANEL - 4;
+          const y2 = down ? b.y - HEAD - PANEL - 6 : b.y + b.sh + PANEL + 6;
           const mid = (y1 + y2) / 2;
           const d = x1 === x2 ? `M${x1} ${y1}V${y2}` : `M${x1} ${y1}V${mid}H${x2}V${y2}`;
           return (
-            <g key={key} data-absent={dim}>
+            <g key={key}>
               <path d={d} markerEnd="url(#canvas-flow-head)" />
               {text &&
                 (x1 === x2
@@ -894,15 +922,15 @@ function Arrows({
         }
         if (kind === "over") {
           // Up from the top of the screen's name, along a lane over the row, and down onto the other.
-          const rise = a.y - HEAD - 10 - (laneOf.get(edge) ?? 1) * LANE;
+          const rise = a.y - HEAD - PANEL - 10 - (laneOf.get(edge) ?? 1) * LANE;
           const right = b.x > a.x;
           const x1 = a.x + a.w / 2 + (right ? 12 : -12);
           const x2 = b.x + b.w / 2 + (right ? -12 : 12);
           const t = Math.sign(x2 - x1) * 8;
           return (
-            <g key={key} data-absent={dim}>
+            <g key={key}>
               <path
-                d={`M${x1} ${a.y - HEAD - 4}V${rise + 8}Q${x1} ${rise} ${x1 + t} ${rise}H${x2 - t}Q${x2} ${rise} ${x2} ${rise + 8}V${b.y - HEAD - 6}`}
+                d={`M${x1} ${a.y - HEAD - PANEL - 4}V${rise + 8}Q${x1} ${rise} ${x1 + t} ${rise}H${x2 - t}Q${x2} ${rise} ${x2} ${rise + 8}V${b.y - HEAD - PANEL - 6}`}
                 markerEnd="url(#canvas-flow-head)"
               />
               {text && words(clip(text, 40), (x1 + x2) / 2, rise + 4 * unit, "middle", true)}
@@ -916,17 +944,17 @@ function Arrows({
         const turn = (from: number, to: number) => Math.sign(to - from) * 8;
         let d: string;
         if (oneRow) {
-          d = `M${x1} ${a.y + a.h + 4}V${dip - 8}Q${x1} ${dip} ${x1 + turn(x1, x2)} ${dip}H${x2 - turn(x1, x2)}Q${x2} ${dip} ${x2} ${dip - 8}V${b.y + b.h + 6}`;
+          d = `M${x1} ${a.y + a.sh + PANEL + 4}V${dip - 8}Q${x1} ${dip} ${x1 + turn(x1, x2)} ${dip}H${x2 - turn(x1, x2)}Q${x2} ${dip} ${x2} ${dip - 8}V${b.y + b.sh + PANEL + 6}`;
         } else {
           // Out from under the screen, along the gap beside it, so the line passes no screen below.
           const g1 = right ? a.x + a.w + gap / 2 : a.x - gap / 2;
           const g2 = right ? b.x - gap / 2 : b.x + b.w + gap / 2;
-          const yA = a.y + a.h + 16;
-          const yB = b.y + b.h + 16;
-          d = `M${x1} ${a.y + a.h + 4}V${yA}H${g1}V${dip}H${g2}V${yB}H${x2}V${b.y + b.h + 6}`;
+          const yA = a.y + a.sh + PANEL + 16;
+          const yB = b.y + b.sh + PANEL + 16;
+          d = `M${x1} ${a.y + a.sh + PANEL + 4}V${yA}H${g1}V${dip}H${g2}V${yB}H${x2}V${b.y + b.sh + PANEL + 6}`;
         }
         return (
-          <g key={key} data-absent={dim}>
+          <g key={key}>
             <path d={d} markerEnd="url(#canvas-flow-head)" />
             {/* On the line, with the canvas color behind the words, so the line does not cross them. */}
             {text && words(clip(text, 40), (x1 + x2) / 2, dip + 4 * unit, "middle", true)}

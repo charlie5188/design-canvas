@@ -162,6 +162,7 @@ export function CanvasItemView({
   tried,
   onRestart,
   onFlow,
+  languages = 0,
   onFullScreen,
   onPickVersion,
   onUnpick,
@@ -208,6 +209,8 @@ export function CanvasItemView({
   onRestart: (id: string) => void;
   /** Opens the flow view of an item with more than one screen (FlowView.tsx). */
   onFlow: (item: CanvasItem) => void;
+  /** How many languages show this item (`of` it), which are not on the board: the flow view switches to them. */
+  languages?: number;
   /** Shows the item full screen over the canvas (FullScreen.tsx). */
   onFullScreen?: (item: CanvasItem) => void;
   /** Absent where a pick cannot be saved or would mean nothing: a shared file, while annotating, an item already set aside. */
@@ -455,12 +458,13 @@ export function CanvasItemView({
           </span>
           {/* Says the item holds a flow, and opens it up. Beside the name, not with the actions
               that show on hover: it tells what the item is, so it is always there. */}
-          {(screenCount > 1 || states > 0) && (
+          {/* An item of one screen with only languages opens the flow view too: its language switch. */}
+          {(screenCount > 1 || states > 0 || languages > 0) && (
             <button
               type="button"
               className="canvas-item-screens"
-              aria-label={labels.showFlow(item.name, screenCount, states)}
-              data-tip={labels.flowHint(screenCount, states)}
+              aria-label={labels.showFlow(item.name, screenCount, states, languages)}
+              data-tip={labels.flowHint(screenCount, states, languages)}
               onPointerDown={(event) => event.stopPropagation()}
               onClick={() => onFlow(item)}
             >
@@ -474,6 +478,12 @@ export function CanvasItemView({
                 <>
                   <StatesIcon />
                   {states}
+                </>
+              )}
+              {languages > 0 && (
+                <>
+                  <Icon name="language" size={14} />
+                  {languages}
                 </>
               )}
             </button>

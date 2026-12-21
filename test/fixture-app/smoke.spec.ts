@@ -4821,7 +4821,7 @@ export const Done = () => <Screen title="Done" />;
   }
 })
 
-test('states belong to their screen: the flow view switches between them, and the canvas shows the first', async ({ page }) => {
+test('the flow view lays out each screen with its states, and switches to a language that is not on the board', async ({ page }) => {
   const original = readFileSync(REGISTRY, 'utf8')
   const example = readFileSync(EXAMPLE, 'utf8')
   try {
@@ -4835,12 +4835,13 @@ export const CheckoutEmpty = () => <Screen title="Checkout · nothing to pay" />
 export const CheckoutError = () => <Screen title="Checkout · card error"><button type="button">Retry</button></Screen>;
 export const List = () => <Screen title="List" />;
 export const ListEmpty = () => <Screen title="List · empty" />;
+export const ListJa = () => <Screen title="リスト" />;
 `,
     )
     writeFileSync(
       REGISTRY,
       original
-        .replace('import { Example } from "./items/Example";', 'import { Checkout, CheckoutEmpty, CheckoutError, Example, List, ListEmpty } from "./items/Example";')
+        .replace('import { Example } from "./items/Example";', 'import { Checkout, CheckoutEmpty, CheckoutError, Example, List, ListEmpty, ListJa } from "./items/Example";')
         .replace(
           'component: Example,',
           'component: Example,\n    path: "/plans",\n    screens: { "/checkout": Checkout },\n    states: { "/checkout": { Empty: CheckoutEmpty, "Card error": CheckoutError } },',
@@ -4848,44 +4849,43 @@ export const ListEmpty = () => <Screen title="List · empty" />;
         .replace(
           /\];\s*$/,
           `  { id: "list", name: "List", component: List, states: { "": { Empty: ListEmpty } }, x: 500, y: 0, width: 300, height: 160 },
+  { id: "list-ja", name: "List · 日本語", component: ListJa, of: "list", x: 500, y: 300, width: 300, height: 160 },
 ];
 `,
         ),
     )
-    await servesId(page, 'list')
-    await expect.poll(async () => (await (await page.request.get('/items/Example.tsx')).text()).includes('ListEmpty'), { timeout: 15_000 }).toBe(true)
+    await servesId(page, 'list-ja')
+    await expect.poll(async () => (await (await page.request.get('/items/Example.tsx')).text()).includes('ListJa'), { timeout: 15_000 }).toBe(true)
     await page.goto('/')
-    // The canvas shows each item in its first state; the button says what the item holds.
+    // The canvas shows each item in its first state; the button says what the item holds. A
+    // language is the same design, not another direction: it is not on the board.
     const item = page.locator('.canvas-item[data-canvas-item="example"]')
     await expect(item.locator('h2')).toHaveText('Plans')
+    await expect(page.locator('.canvas-item[data-canvas-item="list-ja"]')).toHaveCount(0)
     await expect(page.getByRole('button', { name: 'Show the 2 screens and 2 states of Example · replace me' })).toBeVisible()
-    // One screen with states opens too.
-    await page.getByRole('button', { name: 'Show 1 state of List' }).click()
+
+    // One screen: it and its state in a column, on one panel. The language switch swaps them in
+    // place, and a state the language does not have keeps its place.
+    await page.getByRole('button', { name: 'Show 1 state and 1 language of List' }).click()
     const list = page.getByRole('dialog', { name: 'Screens of List' })
-    await list.getByRole('combobox', { name: 'States of Start' }).selectOption('Empty')
-    await expect(list.locator('.canvas-flow-screen h2')).toHaveText('List · empty')
+    await expect(list.locator('.canvas-flow-screen h2')).toHaveText(['List', 'List · empty'])
+    await expect(list.locator('.canvas-flow-stack')).toHaveCount(1)
+    await list.getByRole('combobox', { name: 'Language' }).selectOption('日本語')
+    await expect(list.locator('.canvas-flow-screen h2')).toHaveText(['リスト'])
+    await expect(list.locator('.canvas-flow-screen[data-state="Empty"]')).toContainText('Not made in 日本語 yet')
     await page.keyboard.press('Escape')
 
     await page.getByRole('button', { name: 'Show the 2 screens and 2 states of Example · replace me' }).click()
     const view = page.getByRole('dialog', { name: 'Screens of Example · replace me' })
-    const checkout = view.locator('.canvas-flow-screen').nth(1)
-    const states = checkout.getByRole('combobox', { name: 'States of /checkout' })
-    await expect(states.locator('option')).toHaveText(['Default', 'Empty', 'Card error'])
-    await expect(states).toHaveValue('')
-    const arrows = await view.locator('.canvas-flow-arrows > g').count()
-    await states.selectOption('Card error')
-    await expect(checkout.locator('h2')).toHaveText('Checkout · card error')
-    // Another state moves nothing and takes no arrow away, but an arrow it has no control for is dimmed.
-    await page.waitForTimeout(700)
-    await expect(view.locator('.canvas-flow-arrows > g')).toHaveCount(arrows)
-    const back = view.locator('.canvas-flow-arrows > g').filter({ hasText: 'click "Back"' })
-    await expect(back).toHaveAttribute('data-absent', 'true')
-    await states.selectOption('')
-    await expect(back).not.toHaveAttribute('data-absent')
-    await states.selectOption('Card error')
+    // Every state under its screen, after the screen; only the screen with states has a panel.
+    await expect(view.locator('.canvas-flow-screen h2')).toHaveText(['Plans', 'Checkout', 'Checkout · nothing to pay', 'Checkout · card error'])
+    await expect(view.locator('.canvas-flow-stack')).toHaveCount(1)
+    // The arrows join the screens, not their states.
+    await expect(view.locator('.canvas-flow-arrows > g').filter({ hasText: 'click "Back"' })).toHaveCount(1)
     // A note asked on a state names it.
-    await checkout.hover()
-    await checkout.getByRole('button', { name: 'Ask agent about /checkout' }).click()
+    const error = view.locator('.canvas-flow-screen[data-state="Card error"]')
+    await error.hover()
+    await error.getByRole('button', { name: 'Ask agent about Card error' }).click()
     await expect(page.getByRole('dialog', { name: /Example · replace me › screen \/checkout \(Card error\)/ })).toBeVisible()
     await page.keyboard.press('Escape')
     await page.keyboard.press('Escape')

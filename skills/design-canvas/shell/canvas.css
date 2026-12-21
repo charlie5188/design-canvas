@@ -230,7 +230,9 @@ body,
 /* The grip and the name both drag the item, with mouse or touch. */
 .canvas-item-title {
   display: flex;
-  align-items: center;
+  /* The name sits on the row's bottom edge, which the head keeps in place (flex-end). Centred,
+     it moved up a pixel when the actions showed on hover and made the row a little taller. */
+  align-items: flex-end;
   gap: 4px;
   touch-action: none;
   user-select: none;
@@ -329,6 +331,7 @@ body,
   flex: none;
   margin-block: -3px;
   margin-inline-start: auto;
+  align-self: center;
   padding: 2px;
   border: 1px solid var(--canvas-border-color);
   border-radius: var(--canvas-radius-m);
@@ -2551,6 +2554,23 @@ button.canvas-share-fold:focus-visible {
   outline: 2px solid var(--canvas-focus-color);
   outline-offset: 1px;
 }
+/* A screen or state the language shown does not have: its place kept, so nothing moves. */
+.canvas-flow-missing {
+  display: grid;
+  place-items: center;
+  inline-size: 100%;
+  block-size: 100%;
+  background: repeating-linear-gradient(-45deg, transparent 0 10px, var(--canvas-hover-color) 10px 20px);
+  color: var(--canvas-subtle-color);
+  font-size: 24px;
+}
+/* The language switch, in the bar: no icon before its words. */
+.canvas-flow-lang {
+  margin-inline-start: 8px;
+}
+.canvas-flow-lang select {
+  padding-inline-start: 10px;
+}
 .canvas-flow-path {
   flex: 0 0 auto;
   max-inline-size: 100%;
@@ -2565,6 +2585,22 @@ button.canvas-share-fold:focus-visible {
   flex-direction: column;
   align-items: flex-start;
   gap: 8px;
+}
+/* A screen and its states, on one panel: one screen in several states, not more screens. The
+   states' names are a step quieter than the screen's and carry the states icon. */
+.canvas-flow-stack {
+  position: absolute;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--canvas-text-color) 5%, transparent);
+}
+.canvas-flow-screen[data-state] .canvas-flow-head {
+  color: var(--canvas-subtle-color);
+}
+.canvas-flow-screen[data-state] .canvas-flow-head > svg {
+  flex: none;
+}
+.canvas-flow-screen[data-state] .canvas-flow-path {
+  font-weight: 500;
 }
 /* A press on a screen brings it close, as the cursor says. */
 .canvas-flow-open {
@@ -3646,4 +3682,3 @@ button.canvas-share-fold:focus-visible {
 .canvas-root[data-full] > .canvas-messages > [data-place="pending"] {
   display: none;
 }
-
