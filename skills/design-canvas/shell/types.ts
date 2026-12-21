@@ -76,6 +76,12 @@ export type CanvasItem = {
    */
   why?: string;
   /**
+   * The id of the item whose design this one shows in another language. It is the same design,
+   * not another solution, so it is not on the board: that item's flow view has a switch that shows
+   * the whole flow in this language (FlowView.tsx).
+   */
+  of?: string;
+  /**
    * In the canvas trash: hidden on the canvas, its code kept. The canvas writes
    * it when the person moves the item to the trash and removes it when they put
    * the item back, so the shared file and the next session start with the same trash.

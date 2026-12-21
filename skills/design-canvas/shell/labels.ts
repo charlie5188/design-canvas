@@ -89,6 +89,10 @@ export const labels = {
   fullScreen: (name: string) => `Show ${name} full screen`,
   fullScreenHint: "Full screen",
   fullScreenOf: (name: string) => `${name}, full screen`,
+  /** The flow view's switch between the original and its languages (items `of` it). */
+  flowLanguage: "Language",
+  originalLanguage: "Original",
+  notInLanguage: (language: string) => `Not made in ${language} yet`,
   chooseItem: (name: string) => `${name}: show another item`,
   chooseItemHint: "All items",
   allItems: "Items on the canvas",
@@ -152,14 +156,14 @@ export const labels = {
   noteRefAlone: (note: string) => note.charAt(0).toUpperCase() + note.slice(1),
   // The flow view (FlowView.tsx).
   screens: (n: number) => `${n} screen${n === 1 ? "" : "s"}`,
-  showFlow: (name: string, n: number, states = 0) =>
-    `Show ${[n > 1 ? `the ${n} screens` : "", states ? `${states} state${states === 1 ? "" : "s"}` : ""].filter(Boolean).join(" and ")} of ${name}`,
+  showFlow: (name: string, n: number, states = 0, languages = 0) =>
+    `Show ${[n > 1 ? `the ${n} screens` : "", states ? `${states} state${states === 1 ? "" : "s"}` : "", languages ? `${languages} language${languages === 1 ? "" : "s"}` : ""].filter(Boolean).join(" and ")} of ${name}`,
   states: (n: number) => `${n} state${n === 1 ? "" : "s"}`,
   stateDefault: "Default",
   statesOf: (path: string) => `States of ${path}`,
   /** The hint on the button by an item's name: what a press does, then what it holds. */
-  flowHint: (screens: number, states: number) =>
-    `${screens > 1 ? "Show the flow" : "Show the states"}: ${[screens > 1 ? `${screens} screens` : "", states ? `${states} state${states === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ")}`,
+  flowHint: (screens: number, states: number, languages = 0) =>
+    `${screens > 1 ? "Show the flow" : states ? "Show the states" : "Show the languages"}: ${[screens > 1 ? `${screens} screens` : "", states ? `${states} state${states === 1 ? "" : "s"}` : "", languages ? `${languages} language${languages === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ")}`,
   flowOf: (name: string) => `Screens of ${name}`,
   zoomToScreen: (path: string) => `Zoom to ${path}`,
   showWholeFlow: "Show the whole flow",

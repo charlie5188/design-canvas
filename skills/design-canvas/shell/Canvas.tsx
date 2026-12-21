@@ -358,7 +358,10 @@ function CanvasBoard({
   theme,
   designSystem,
 }: CanvasProps) {
-  const itemsRaw = useStableList(itemsProp);
+  // An item's languages (`of`) are not on the board: its flow view switches to them (FlowView.tsx).
+  // The board is for the directions; a language is the same design.
+  const itemsRaw = useStableList(useMemo(() => itemsProp.filter((item) => !item.of), [itemsProp]));
+  const languagesOf = useCallback((id: string) => itemsProp.filter((item) => item.of === id), [itemsProp]);
   // A resize shows at once and is written to registry.tsx once the person pauses.
   // `bw`/`bh` are the registry's size when the override began: when the registry
   // changes (the save landed, an undo, an edit by the agent) the override is stale and dropped.
@@ -5255,6 +5258,7 @@ function CanvasBoard({
               onRestart={restartRoute}
               onFlow={openFlow}
               onFullScreen={openFullScreen}
+              languages={languagesOf(item.id).length}
               onPickVersion={!shared && !annotating && !setAsideIds.has(item.id) ? pickVersion : undefined}
               onUnpick={!shared && !annotating ? unpickVersion : undefined}
               picked={picks[item.id] ?? !!item.picked}
@@ -5556,6 +5560,7 @@ function CanvasBoard({
       {flowItem && (
         <FlowView
           item={flowItem}
+          languages={languagesOf(flowItem.id)}
           current={Math.max(0, screenIndex(flowItem, routes[flowItem.id]?.[routes[flowItem.id]!.length - 1] ?? flowItem.start ?? ""))}
           learned={steps[flowItem.id] ?? NO_STEPS}
           onOpen={openScreen}
