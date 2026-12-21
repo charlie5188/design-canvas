@@ -243,9 +243,10 @@ export function CanvasItemView({
 
   // Restart. An item can hold a whole flow, and the person steps through it. To see it
   // from the start again, the only way was to reload the page, which restarts every item.
-  // So an item the person has used gets a Restart action beside its name. It shows only
-  // once the item's content differs from what it was before the person first touched it:
-  // an item nobody used, or one that only shows a design, never has it.
+  // So every item has a Restart action beside its name, shown with the others on hover. It
+  // was once shown only after the item was used, but an item nobody touched still has an
+  // opening worth seeing again (motion as the page appears), and that rule hid it there.
+  // `used` below still decides Start here: an item at its start has no later state to start from.
   //   - `run` is the key of the item's content. A new key mounts it again: a plain item's
   //     component starts over, and a viewport item's frame loads again.
   //   - `before` is the content as it was at the first press or key since it was mounted
@@ -489,16 +490,13 @@ export function CanvasItemView({
             </button>
           )}
           {/* The item's actions, at the frame's top right, where they do not move with the
-              length of the name. At most three are fixed: Ask agent about the whole item, Pick
-              (with its word: it is the decision the canvas is for), and More. Restart comes
-              first, so nothing moves when it appears. They show while the item is hovered. */}
+              length of the name: Restart, Ask agent about the whole item, Pick (with its word: it
+              is the decision the canvas is for), and More. They show while the item is hovered. */}
           <span className="canvas-item-actions">
             {/* Also when a link in another item brought this one to a later screen: the person did not touch it, and it is not at its start. */}
-            {(used || !!route || !!tried) && (
-              <button type="button" className="canvas-item-action" aria-label={labels.restart(item.name)} data-tip={labels.restartHint} onClick={restart}>
-                <RestartIcon />
-              </button>
-            )}
+            <button type="button" className="canvas-item-action" aria-label={labels.restart(item.name)} data-tip={labels.restartHint} onClick={restart}>
+              <RestartIcon />
+            </button>
             {onAsk && (
               <button
                 type="button"

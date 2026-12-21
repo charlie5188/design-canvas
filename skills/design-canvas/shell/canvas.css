@@ -3648,9 +3648,12 @@ button.canvas-share-fold:focus-visible {
   box-sizing: border-box;
   overflow: auto;
 }
-.canvas-full-box {
+.canvas-full-frame {
+  position: relative;
   flex: none;
   margin: auto;
+}
+.canvas-full-box {
   overflow: hidden;
   background: var(--canvas-surface-color);
   box-shadow: 0 0 0 1px var(--canvas-border-color), var(--canvas-shadow-raised);
@@ -3660,9 +3663,28 @@ button.canvas-share-fold:focus-visible {
 .canvas-full-stage[data-fills] {
   scrollbar-gutter: stable;
 }
-.canvas-full-stage[data-fills] .canvas-full-box {
+.canvas-full-stage[data-fills] .canvas-full-frame {
   margin: 0 auto auto;
+}
+.canvas-full-stage[data-fills] .canvas-full-box {
   box-shadow: none;
+}
+/* Filling the width, the sides are the screen's: their grab zones lie inside it, not half out of it. */
+.canvas-full-stage[data-fills] .canvas-item-edge[data-edge="w"] {
+  translate: 0 0;
+}
+.canvas-full-stage[data-fills] .canvas-item-edge[data-edge="e"] {
+  translate: 0 0;
+}
+.canvas-full-stage[data-fills] .canvas-item-edge[data-edge="sw"] {
+  translate: 0 50%;
+}
+.canvas-full-stage[data-fills] .canvas-item-edge[data-edge="se"] {
+  translate: 0 50%;
+}
+/* While a resize goes on, the frame takes no pointer: the drag stays with the grip. */
+.canvas-full-stage[data-resizing] .canvas-frame {
+  pointer-events: none;
 }
 .canvas-full-box > .canvas-frame {
   transform-origin: 0 0;

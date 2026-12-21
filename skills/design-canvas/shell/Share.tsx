@@ -11,7 +11,11 @@ import { type CanvasItem, type CanvasNote, type CanvasSection, isSetAside } from
  * What one share holds: the whole canvas (nothing picked), or the items picked, with the
  * sections whose frames and notes go with them, and any notes picked on their own.
  */
-export type ShareScope = { picked?: { items: string[]; sections: string[]; notes?: string[] } };
+export type ShareScope = {
+  picked?: { items: string[]; sections: string[]; notes?: string[] };
+  /** The item the file opens full screen: shared from full screen, it holds that item alone (FullScreen.tsx). */
+  open?: string;
+};
 
 /** What a share puts in the file: how many items, and the registry ids the file leaves out. */
 type ShareContents = { items: number; leaveOut: { items: string[]; notes: string[]; sections: string[] } };
@@ -130,7 +134,7 @@ export function useShare({ items, notes, sections, positions, trash, notify }: S
         const date = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
         const title = document.title.replace(/\s*·\s*canvas\s*$/, "").trim() || "canvas";
         const name = `${[title, scope.picked && partName(tree, scope.picked)].filter(Boolean).join(" · ")} ${date}`.replace(/[\\/:*?"<>|]+/g, "-");
-        const file = await downloadSharedFile(contents(scope).leaveOut, `${name}.html`);
+        const file = await downloadSharedFile(contents(scope).leaveOut, `${name}.html`, scope.open);
         setOpen(false);
         buttonRef.current?.focus({ preventScroll: true });
         notify(file.missing.length ? `${labels.shared(file.name)}. ${labels.sharedMissing(file.missing)}` : labels.shared(file.name), undefined, file.missing.length > 0);
@@ -192,7 +196,8 @@ export function ShareButton({
       aria-busy={busy}
       aria-expanded={open}
       aria-label={busy ? labels.sharing : labels.share}
-      data-tip={busy ? labels.sharing : labels.share}
+      // No hint while the panel is open: it would sit over the panel's corner.
+      data-tip={open ? undefined : busy ? labels.sharing : labels.share}
       onClick={onClick}
     >
       <Icon name="share-2" />
@@ -287,12 +292,16 @@ export function SharePanel({
   const nothing = !everything.some((id) => checked.has(id));
   const count = allItems.filter((id) => checked.has(id)).length;
   const pick = (): ShareScope => {
-    if (allChecked) return {};
+    // Shared from full screen with only the item shown, the file opens as the person saw it:
+    // that item full screen. With more in it, it opens as a canvas, which is what it is then.
+    const kept = allItems.filter((id) => checked.has(id));
+    const open = current && kept.length === 1 && kept[0] === current ? current : undefined;
+    if (allChecked) return open ? { open } : {};
     const sections = tree.flatMap((entry) =>
       entry.kind === "section" && (entry.items.some((item) => checked.has(item.id)) || checked.has(`section:${entry.id}`)) ? [entry.id] : [],
     );
     const notes = selection.filter((key) => key.startsWith("note:")).map((key) => key.slice(5));
-    return { picked: { items: allItems.filter((id) => checked.has(id)), sections, notes } };
+    return { picked: { items: kept, sections, notes }, ...(open ? { open } : {}) };
   };
   const downloadRef = useRef<HTMLButtonElement>(null);
   useEffect(() => downloadRef.current?.focus({ preventScroll: true }), []);

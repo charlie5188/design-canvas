@@ -24,21 +24,32 @@
 // middle at its real size, with a frame. One as wide as the screen or wider (a desktop page) fills
 // its width edge to edge, scaled down to fit if needed and never up, with no frame, as the page
 // would fill a browser window; it scrolls when it is taller.
+//
+// The item resizes from its sides and bottom corners, as on the canvas: it is the same item, so
+// the new size shows there too and is saved to the registry the same way. Before, full screen was
+// where a person looked at a page at its real size, yet the one place they could not try another
+// width. The item sits in the middle of the screen, so a side grows both ways and the edge stays
+// under the pointer. No top grips: the top edge is next to the bar. While a drag goes on, the
+// scale and layout hold still, so a desktop page that fills the screen can be dragged narrower
+// edge by edge; they are worked out again on release (a page now narrower than the screen gets
+// its frame, and is centred).
 // While focus is inside the item, keys are the item's own; Escape works again after a press
 // outside it, as in the trash.
 //
-// Restart, at the bar's end, takes the item back to its first screen, as Restart on the canvas
-// does. It shows once the person pressed or typed in the item, or when the item opened past its
-// start: before that it would do nothing. It sits at the end so nothing moves when it appears.
+// Restart, at the bar's end, loads the item again at its first screen, as Restart on the canvas
+// does. It is always there: an item nobody touched still has an opening to see again (motion as
+// the page appears), which a Restart shown only after use never offered.
 //
 // The address names the item shown (#full=<id>), so a person can copy it and send a link that
 // opens this item full screen, from the canvas page and from a shared file on a web address.
 // Replaced, not added to the history: Back in the browser still leaves the page as before.
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { frameSource, fromThisCanvas, readFrameMessage } from "./bridge";
+import { OPEN_FULL } from "./channel.ts";
 import { noticeOf } from "./FrameHost";
 import { Icon, RestartIcon } from "./icons";
 import { labels } from "./labels";
+import type { ResizeEdge } from "./Item";
 import type { CanvasItem } from "./types";
 
 /** The address's part that names the item shown full screen. */
@@ -49,6 +60,16 @@ export function fullScreenInAddress(): string | undefined {
   const hash = window.location.hash.slice(1);
   if (!hash) return undefined;
   return new URLSearchParams(hash).get(ADDRESS_KEY) || undefined;
+}
+
+/**
+ * The item to show full screen as the canvas opens: the one the address names, else, in a file
+ * shared from full screen, the item it was shared with (Share.tsx), so the reader sees it as the
+ * person who sent it did. The address wins, so a link to another item still opens that one.
+ */
+export function fullScreenAtStart(): string | undefined {
+  const named = (window as unknown as Record<string, unknown>)[OPEN_FULL];
+  return fullScreenInAddress() ?? (typeof named === "string" ? named : undefined);
 }
 
 /** Writes the item shown full screen into the address, or takes it out. Never adds a history entry. */
@@ -68,6 +89,8 @@ export function showFullScreenInAddress(id: string | undefined) {
 
 /** Room around an item smaller than the screen. */
 const SIDE = 24;
+/** The grips full screen has: no top ones, which would be next to the bar. */
+const GRIPS: ResizeEdge[] = ["e", "w", "s", "sw", "se"];
 
 /** The items in one titled section, or (no title) those in none, in the order the list shows them. */
 export type ItemGroup = { title?: string; items: CanvasItem[] };
@@ -172,6 +195,7 @@ export function FullScreen({
   onClose,
   onNotice,
   share,
+  resize,
 }: {
   item: CanvasItem;
   /** Every item on the canvas, grouped by section, in the order the list shows them. */
@@ -186,6 +210,8 @@ export function FullScreen({
   onNotice: (text: string) => void;
   /** The Share button, where the canvas has it; absent in a shared file. */
   share?: ReactNode;
+  /** Sets the item's size as it is dragged, and saves it on release (Canvas.tsx); absent in a shared file. */
+  resize?: { size: (item: CanvasItem, w: number, h: number, e: PointerEvent, edge: ResizeEdge) => void; done: () => void };
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const backRef = useRef<HTMLButtonElement>(null);
@@ -216,28 +242,54 @@ export function FullScreen({
     observer.observe(stage);
     return () => observer.disconnect();
   }, []);
-  // Restart: a new frame at the item's first screen. `used` is set by a press or a key in the
-  // frame; a frame that opened past the item's start can be restarted at once.
+  // Restart: a new frame at the item's first screen.
   const [restarted, setRestarted] = useState(0);
-  const [used, setUsed] = useState(false);
   const atStart = restarted > 0 || (!screen && !state);
-  const restart = () => {
-    setRestarted((n) => n + 1);
-    setUsed(false);
+  const restart = () => setRestarted((n) => n + 1);
+  // While a resize goes on, the layout it started with: see the top of this file.
+  const [held, setHeld] = useState<{ fills: boolean; scale: number } | null>(null);
+  const fills = held ? held.fills : screenWidth > 0 && item.width + SIDE * 2 > screenWidth;
+  const scale = held ? held.scale : fills ? Math.min(1, screenWidth / item.width) : 1;
+  const startResize = (event: ReactPointerEvent<HTMLElement>, edge: ResizeEdge) => {
+    if (!resize || event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const grip = event.currentTarget;
+    const pointerId = event.pointerId;
+    grip.setPointerCapture(pointerId);
+    const start = { x: event.clientX, y: event.clientY };
+    const w0 = item.width;
+    const h0 = item.height;
+    const least = item.viewport ? { w: 200, h: 120 } : { w: 80, h: 40 };
+    // Centred across, so a side moves half as far as the width changes. Down, it is centred only
+    // while it is shorter than the screen; taller, its top stays put.
+    const stage = stageRef.current;
+    const across = 2;
+    const down = !fills && stage && h0 * scale + SIDE * 2 <= stage.clientHeight ? 2 : 1;
+    setHeld({ fills, scale });
+    const east = edge.includes("e");
+    const west = edge.includes("w");
+    const south = edge.includes("s");
+    const move = (e: PointerEvent) => {
+      if (e.pointerId !== pointerId) return;
+      const dx = ((e.clientX - start.x) / scale) * across;
+      const dy = ((e.clientY - start.y) / scale) * down;
+      const w = Math.round(Math.max(least.w, east ? w0 + dx : west ? w0 - dx : w0));
+      const h = Math.round(Math.max(least.h, south ? h0 + dy : h0));
+      resize.size(item, w, h, e, edge);
+    };
+    const end = (e: PointerEvent) => {
+      if (e.pointerId !== pointerId) return;
+      grip.removeEventListener("pointermove", move);
+      grip.removeEventListener("pointerup", end);
+      grip.removeEventListener("pointercancel", end);
+      setHeld(null);
+      resize.done();
+    };
+    grip.addEventListener("pointermove", move);
+    grip.addEventListener("pointerup", end);
+    grip.addEventListener("pointercancel", end);
   };
-  const hearFrame = () => {
-    try {
-      const doc = frameRef.current?.contentDocument;
-      if (!doc) return;
-      const touched = () => setUsed(true);
-      doc.addEventListener("pointerdown", touched, true);
-      doc.addEventListener("keydown", touched, true);
-    } catch {
-      // A frame that cannot be read gets Restart only when it opened past its start.
-    }
-  };
-  const fills = screenWidth > 0 && item.width + SIDE * 2 > screenWidth;
-  const scale = fills ? Math.min(1, screenWidth / item.width) : 1;
 
   // The frame hands this view what it did not show; the canvas says it, as for an item on the board.
   const itemRef = useRef(item);
@@ -284,31 +336,33 @@ export function FullScreen({
         </div>
         {/* No Open in new tab: a tab of its own was what left the person with no way back. The
             item's own page (frame.html?item=<id>) stays, for the agent's screenshots and captures. */}
-        {(share || used || !atStart) && (
-          <div className="canvas-full-end">
-            {(used || !atStart) && (
-              <button type="button" className="canvas-button canvas-icon-button" aria-label={labels.restart(item.name)} data-tip={labels.restartHint} onClick={restart}>
-                <RestartIcon />
-              </button>
-            )}
-            {share}
-          </div>
-        )}
+        <div className="canvas-full-end">
+          <button type="button" className="canvas-button canvas-icon-button" aria-label={labels.restart(item.name)} data-tip={labels.restartHint} onClick={restart}>
+            <RestartIcon />
+          </button>
+          {share}
+        </div>
       </div>
-      <div ref={stageRef} className="canvas-full-stage" data-fills={fills || undefined} style={{ padding: fills ? 0 : SIDE }}>
-        <div className="canvas-full-box" style={{ inlineSize: item.width * scale, blockSize: item.height * scale }}>
-          {/* A new frame for each item and screen: the last one never shows under the next one's name. */}
-          <iframe
-            key={`${item.id}\n${screen ?? ""}\n${state ?? ""}\n${restarted}`}
-            ref={frameRef}
-            className="canvas-frame"
-            {...(atStart ? frameSource(item.id, "page") : frameSource(item.id, "page", screen, state))}
-            onLoad={hearFrame}
-            title={item.name}
-            width={item.width}
-            height={item.height}
-            style={scale < 1 ? { transform: `scale(${scale})` } : undefined}
-          />
+      <div ref={stageRef} className="canvas-full-stage" data-fills={fills || undefined} data-resizing={held ? "" : undefined} style={{ padding: fills ? 0 : SIDE }}>
+        <div className="canvas-full-frame">
+          <div className="canvas-full-box" style={{ inlineSize: item.width * scale, blockSize: item.height * scale }}>
+            {/* A new frame for each item and screen: the last one never shows under the next one's name. */}
+            <iframe
+              key={`${item.id}\n${screen ?? ""}\n${state ?? ""}\n${restarted}`}
+              ref={frameRef}
+              className="canvas-frame"
+              {...(atStart ? frameSource(item.id, "page") : frameSource(item.id, "page", screen, state))}
+              title={item.name}
+              width={item.width}
+              height={item.height}
+              style={scale < 1 ? { transform: `scale(${scale})` } : undefined}
+            />
+          </div>
+          {resize &&
+            GRIPS.map((edge) => (
+              // The canvas's own grab zones (canvas.css .canvas-item-edge), only the cursor changing.
+              <span key={edge} className="canvas-item-edge" data-edge={edge} aria-hidden="true" onPointerDown={(event) => startResize(event, edge)} />
+            ))}
         </div>
       </div>
     </div>
