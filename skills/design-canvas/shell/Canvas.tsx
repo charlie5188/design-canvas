@@ -162,6 +162,13 @@ const MAX_NOTE_QUOTE = 120;
  * ⌘/Ctrl, as in a file list, so neither habit fails. Alt stays for copying a reference.
  */
 const addsToSelection = (event: { shiftKey: boolean; metaKey: boolean; ctrlKey: boolean }) => event.shiftKey || event.metaKey || event.ctrlKey;
+/**
+ * Shift held during a drag keeps it on the axis it has travelled furthest along, as an item's
+ * move does. Read on every step, so pressing or letting go of Shift mid-drag switches at once.
+ * Shift at the press itself adds to the selection instead (addsToSelection).
+ */
+const axisLock = (dx: number, dy: number, event: { shiftKey: boolean }): [number, number] =>
+  !event.shiftKey ? [dx, dy] : Math.abs(dx) >= Math.abs(dy) ? [dx, 0] : [0, dy];
 
 /** Rows top to bottom, each left to right: a box joins a row when it starts above the middle of the row's first box. */
 function readingOrder<T extends { x: number; y: number; h: number }>(boxes: T[]) {
@@ -2747,6 +2754,41 @@ function CanvasBoard({
                 )?.offsetHeight ?? 80,
             }
           : null;
+      // Alt/Option + drag, as in Figma: the note stays and a copy follows the pointer.
+      // Not in annotate mode, where Alt copies a reference, nor for several selected at once.
+      if (event.altKey && noteSize && !annotated && !group) {
+        const text = ref.ghost ? marksRef.current.find((m) => m.id === ref.id)?.text : boardContext.entryOf("note", ref.id)?.text;
+        let copy = "";
+        dragBoard(
+          event,
+          () => {
+            // A new note, the same as a placed one: it saves like any other and an undo removes it.
+            const mark: BoardMark = {
+              id: newMarkId(),
+              kind: "note",
+              x: origin.x,
+              y: origin.y,
+              text: text ?? "",
+              direct: true,
+              ...(origin.w ? { w: origin.w } : {}),
+              ...(origin.h ? { h: origin.h } : {}),
+            };
+            marksRef.current = [...marksRef.current, mark];
+            setMarks(marksRef.current);
+            copy = mark.id;
+            select({ kind: "note", id: copy, ghost: true });
+          },
+          (rawX, rawY, e) => {
+            const [dx, dy] = axisLock(rawX, rawY, e);
+            const x = Math.round(origin.x + dx);
+            const y = Math.round(origin.y + dy);
+            updateMark(copy, { x, y });
+            dropTargetRef.current({ x, y, ...noteSize });
+          },
+          () => dropTargetRef.current(null),
+        );
+        return;
+      }
       dragBoard(
         event,
         () => {
@@ -2755,8 +2797,9 @@ function CanvasBoard({
           // The selection names it by its registry id, so its new ghost needs no word here.
           if (!group) select({ kind: ref.kind, id, ghost: true });
         },
-        (dx, dy) => {
+        (rawX, rawY, e) => {
           if (!id) return;
+          const [dx, dy] = axisLock(rawX, rawY, e);
           const x = Math.round(origin.x + dx);
           const y = Math.round(origin.y + dy);
           updateMark(id, { x, y });

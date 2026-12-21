@@ -931,6 +931,10 @@ html[data-canvas-annotating] .canvas-frame-root [data-canvas-editing] * {
 .canvas-viewport[data-alt]:not([data-space="true"], [data-gesture], [data-zoom]) .canvas-preview * {
   cursor: copy !important;
 }
+/* Alt-drag copies a note (outside annotate mode, where Alt copies references). */
+.canvas-viewport[data-alt]:not([data-space="true"], [data-gesture], [data-zoom]) .canvas-note-card[data-interactive] {
+  cursor: copy;
+}
 /* Holding Z zooms as in Figma: click to zoom in, Alt-click to zoom out, drag to
    zoom to an area. The crosshair and copy cursors step aside while Z is held
    (their :where(:not([data-zoom])), which adds no specificity, so a pan's
