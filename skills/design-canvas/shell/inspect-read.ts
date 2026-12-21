@@ -593,12 +593,9 @@ export function styleRows(element: Element, preview: Element, system: DesignSyst
  * The typography style whose font matches the element's: size, weight, and line height.
  * The element's own attribute, or an ancestor's, wins a tie.
  */
-function typeStyle(element: Element, style: CSSStyleDeclaration, typography: string[], probes: HTMLElement, system: DesignSystem): Value {
-  const attribute = system.typographyAttribute!;
-  const font = (s: CSSStyleDeclaration) => `${s.fontSize}/${s.lineHeight}/${s.fontWeight}`;
-  const mine = font(style);
-  const shown = `${round(parseFloat(style.fontSize))}px · ${style.fontWeight}`;
-  // Every style's font in one style pass (all probes in, then read), remembered for this place in the page.
+const fontOf = (s: CSSStyleDeclaration) => `${s.fontSize}/${s.lineHeight}/${s.fontWeight}`;
+/** Every style's font in one style pass (all probes in, then read), remembered for this place in the page. */
+function measureTypes(probes: HTMLElement, typography: string[], attribute: string) {
   let fonts = typeFonts.get(probes.parentElement!);
   if (!fonts || fonts.key !== typography.join()) {
     const spans = typography.map((name) => {
@@ -608,10 +605,49 @@ function typeStyle(element: Element, style: CSSStyleDeclaration, typography: str
       return probe;
     });
     probes.append(...spans);
-    fonts = { key: typography.join(), font: new Map(typography.map((name, i) => [name, font(getComputedStyle(spans[i]!))])) };
+    fonts = { key: typography.join(), font: new Map(typography.map((name, i) => [name, fontOf(getComputedStyle(spans[i]!))])) };
     for (const span of spans) span.remove();
     typeFonts.set(probes.parentElement!, fonts);
   }
+  return fonts;
+}
+
+/**
+ * Each typography style's size, line height, and weight ("14/20 · 600") where `element` sits, by
+ * style name, for the lists that choose one: the Type row, and a prop whose values are the
+ * styles' names (Aegis's Text `variant`). Empty for a system with no typography attribute.
+ */
+export function typeDetails(element: Element, system: DesignSystem): Record<string, string> {
+  const attribute = system.typographyAttribute;
+  const typography = attribute ? tokens(system).typography : [];
+  if (!attribute || !typography.length) return {};
+  let fonts: Map<string, string> | undefined;
+  for (let at: Element | null = element; at && !fonts; at = at.parentElement) {
+    const found = typeFonts.get(at);
+    if (found?.key === typography.join()) fonts = found.font;
+  }
+  if (!fonts && element.parentElement) {
+    // Not read here yet: measure beside the element, under the same providers and scale.
+    const probes = document.createElement("div");
+    probes.setAttribute(PROBE, "");
+    probes.style.cssText = "position:absolute;visibility:hidden;pointer-events:none;width:0;height:0;overflow:hidden";
+    element.parentElement.append(probes);
+    const holder = document.createElement("div");
+    probes.append(holder);
+    const measured = measureTypes(holder, typography, attribute);
+    probes.remove();
+    // Remembered for this place, so the next read finds it on the way up.
+    typeFonts.set(element.parentElement, measured);
+    fonts = measured.font;
+  }
+  return Object.fromEntries([...(fonts ?? [])].map(([name, font]) => [name, fontDetail(font)]));
+}
+
+function typeStyle(element: Element, style: CSSStyleDeclaration, typography: string[], probes: HTMLElement, system: DesignSystem): Value {
+  const attribute = system.typographyAttribute!;
+  const mine = fontOf(style);
+  const shown = `${round(parseFloat(style.fontSize))}px · ${style.fontWeight}`;
+  const fonts = measureTypes(probes, typography, attribute);
   const matches = typography.filter((name) => fonts!.font.get(name) === mine);
   if (!matches.length) return { kind: "off", value: shown, nearest: [], property: "typography" };
   const declared = element.closest(`[${attribute}]`)?.getAttribute(attribute);
@@ -620,6 +656,16 @@ function typeStyle(element: Element, style: CSSStyleDeclaration, typography: str
 }
 
 const round = (value: number) => Math.round(value * 10) / 10;
+/**
+ * A typography style's font as a designer reads it: size / line height, then weight, as
+ * "14/20 · 600". A line height the style leaves `normal` has no number: "14 · 600".
+ */
+function fontDetail(font: string) {
+  const [size, line, weight] = font.split("/");
+  const lineHeight = parseFloat(line ?? "");
+  const sized = Number.isFinite(lineHeight) ? `${round(parseFloat(size!))}/${round(lineHeight)}` : `${round(parseFloat(size!))}`;
+  return weight ? `${sized} · ${weight}` : sized;
+}
 /** Marks the probes, so a watcher of the preview can tell their changes from the app's. */
 export const PROBE = "data-canvas-probe";
 const SIDES = ["Top", "Right", "Bottom", "Left"];
@@ -932,7 +978,12 @@ function typographyOrder(names: string[]) {
  * is left out: it belongs to the component that has the state.
  */
 export function choices(element: Element, system: DesignSystem, category: Category): Choice[] {
-  if (category === "typography") return typographyOrder(tokens(system).typography).map((name) => ({ value: name, label: name }));
+  if (category === "typography") {
+    // Each style's size, line height, and weight beside its name: a name alone ("body.medium")
+    // does not say how big it is, and that is what the choice is made on.
+    const details = typeDetails(element, system);
+    return typographyOrder(tokens(system).typography).map((name) => ({ value: name, label: name, ...(details[name] ? { detail: details[name] } : {}) }));
+  }
   const list = kindList(classify(element, system), category).filter((t) => !STATES.test(t.name));
   const common = commonStart(list.map((t) => tokenLabel(t.name, system)));
   return list
@@ -1004,7 +1055,38 @@ export function showProp(fiber: unknown, name: string, value: unknown) {
  * copy of this module (FrameHost.tsx puts it on the frame's window). Read with the canvas
  * page's copy, no component would match and no change would show.
  */
-export const reader = { placedComponent, propsNow, selectable, nameOf, pathOf, styleRows, choices, showStyle, showProp, loadTheme };
+/**
+ * The color each value of a prop stands for, where its values are color names (Aegis's Text
+ * `color`: `warning.subtle` is `color.foreground.warning.subtle`), for a swatch beside each in the
+ * list. A value matches a color token whose name is it or ends with it. Which kind of color comes
+ * first goes by the prop's name: a background or fill prop looks among fills, a border prop
+ * among borders, any other among text colors, then the rest. A value with no match, or several
+ * equally good ones, gets none.
+ */
+export function propSwatches(element: Element, system: DesignSystem, prop: string, options: string[]): Record<string, string> {
+  const kinds = classify(element, system);
+  const order: Paint[][] = /bg|background|fill|surface/i.test(prop)
+    ? [kinds.fill, kinds.colors]
+    : /border|outline|stroke/i.test(prop)
+      ? [kinds.border, kinds.colors]
+      : [kinds.text, kinds.fill, kinds.border, kinds.colors];
+  // State colors too (`accent.yellow.bold.hovered`): here they are values the prop takes.
+  const labelled = order.map((list) => list.map((t) => ({ label: tokenLabel(t.name, system), raw: t.raw })));
+  const found: Record<string, string> = {};
+  for (const option of options) {
+    for (const list of labelled) {
+      const hits = list.filter((t) => t.label === option || t.label.endsWith(`.${option}`) || t.label.endsWith(`-${option}`));
+      if (!hits.length) continue;
+      const best = Math.min(...hits.map((t) => t.label.length));
+      const shortest = hits.filter((t) => t.label.length === best);
+      if (new Set(shortest.map((t) => t.raw)).size === 1) found[option] = shortest[0]!.raw;
+      break;
+    }
+  }
+  return found;
+}
+
+export const reader = { placedComponent, propsNow, selectable, nameOf, pathOf, styleRows, choices, typeDetails, propSwatches, showStyle, showProp, loadTheme };
 export type Reader = typeof reader;
 
 /** How one preview's elements are read: by which copy of this module, against which system, and the item's own component, where the search for a placed component stops. */

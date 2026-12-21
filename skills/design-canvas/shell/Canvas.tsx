@@ -106,6 +106,7 @@ import { labels } from "./labels";
 import { useLinks } from "./links";
 import { pickedPaths, versionSpot } from "./lineage";
 import { LineagePaths } from "./LineagePaths";
+import { type MapPicture, Minimap } from "./Minimap";
 import { comparedWith, planAside } from "./pick";
 import { usePinAnchors } from "./pin-anchors";
 import {
@@ -113,7 +114,9 @@ import {
   type Camera,
   clampZoom,
   fitBounds,
+  type Insets,
   ITEM_HEAD,
+  NO_INSETS,
   loadLayout,
   nextZoomStop,
   ZOOM_MAX,
@@ -2355,7 +2358,13 @@ function CanvasBoard({
     bar.style.transform = `translate(${Math.round(left)}px, ${Math.round(place)}px)`;
     bar.removeAttribute("data-away");
   };
-  afterPaint.current = placeSelectionBar;
+  // The map's box follows the view on every camera frame, as the Ask bar does.
+  const minimapPaint = useRef<() => void>(() => {});
+  const topBarRef = useRef<HTMLDivElement>(null);
+  afterPaint.current = () => {
+    placeSelectionBar();
+    minimapPaint.current();
+  };
   useLayoutEffect(() => {
     if (!selectionAsk) {
       selectionBounds.current = null;
@@ -2985,8 +2994,19 @@ function CanvasBoard({
     [rectOf],
   );
 
-  const fitAll = useCallback(() => {
+  /**
+   * The part of the view the Inspect panel covers. Fits leave it out, so what they show is not
+   * under the panel. Read when a fit runs, as the panel's width is the person's to drag.
+   */
+  const coveredEdges = useCallback((): Insets => {
     const viewport = viewportRef.current;
+    const panel = viewport?.parentElement?.querySelector(".canvas-inspect")?.getBoundingClientRect();
+    if (!viewport || !panel?.width) return NO_INSETS;
+    return { ...NO_INSETS, right: Math.max(0, viewport.getBoundingClientRect().right - panel.left) };
+  }, []);
+
+  /** Everything on the board: the items shown, sections (their titles too), images, and notes. */
+  const boardBounds = useCallback((): Bounds | null => {
     let bounds = boundsOf(shown);
     // Sections and notes belong to the picture too. A section's title sits above its frame.
     const extra: Bounds[] = [
@@ -3007,8 +3027,42 @@ function CanvasBoard({
           }
         : box;
     }
-    if (viewport && bounds) setCamera(fitBounds(bounds, viewport.clientWidth, viewport.clientHeight, FIT_PADDING));
-  }, [boundsOf, notes, sections, setCamera, shown]);
+    return bounds;
+  }, [boundsOf, notes, sections, shown]);
+
+  /** What the map draws: the board's bounds and every thing on it, in canvas units. */
+  const mapPicture = (): MapPicture => ({
+    bounds: boardBounds(),
+    items: [
+      ...shown.flatMap((item) => {
+        const r = rectOf(item);
+        return r ? [{ x: r.x, y: r.y, w: r.w, h: r.h, name: item.name, picked: !!(picks[item.id] ?? item.picked) }] : [];
+      }),
+      ...listedImagesRef.current.map((i) => ({ x: i.x, y: i.y, w: i.width, h: i.height })),
+    ],
+    sections: sections.map((s) => ({ x: s.x, y: s.y, w: s.width, h: s.height, name: s.title })),
+    notes: notes.map((n) => ({
+      x: n.x,
+      y: n.y,
+      w: n.width ?? NOTE_WIDTH,
+      h: worldRef.current?.querySelector<HTMLElement>(`[data-board-id="${CSS.escape(n.id)}"]`)?.offsetHeight ?? 80,
+    })),
+  });
+
+  /**
+   * Fits everything. Asked for (the 1 key, Shift + 1, the zoom menu), the view glides there, so the
+   * person sees where they were in the whole; `at once` is for a canvas opening.
+   */
+  const fitAll = useCallback(
+    (how?: "at once") => {
+      const viewport = viewportRef.current;
+      const bounds = boardBounds();
+      if (!viewport || !bounds) return;
+      const to = fitBounds(bounds, viewport.clientWidth, viewport.clientHeight, FIT_PADDING, 1, coveredEdges());
+      (how === "at once" ? setCamera : flyTo)(to);
+    },
+    [boardBounds, coveredEdges, flyTo, setCamera],
+  );
   const fitAllRef = useRef(fitAll);
   fitAllRef.current = fitAll;
 
@@ -3320,9 +3374,9 @@ function CanvasBoard({
     const ids = new Set(lineageSteps.flatMap((step) => [step.from.id, step.to.id]));
     for (const item of shown) if (picks[item.id] ?? item.picked) ids.add(item.id);
     const bounds = ids.size ? boundsOf(shown.filter((item) => ids.has(item.id))) : null;
-    if (viewport && bounds) setCamera(fitBounds(bounds, viewport.clientWidth, viewport.clientHeight, FIT_PADDING));
-    else fitAllRef.current();
-  }, [boundsOf, lineageSteps, picks, setCamera, shown]);
+    if (viewport && bounds) setCamera(fitBounds(bounds, viewport.clientWidth, viewport.clientHeight, FIT_PADDING, 1, coveredEdges()));
+    else fitAllRef.current("at once");
+  }, [boundsOf, coveredEdges, lineageSteps, picks, setCamera, shown]);
   const fitFirstRef = useRef(fitFirst);
   fitFirstRef.current = fitFirst;
   const pickVersion = useCallback(
@@ -3730,7 +3784,7 @@ function CanvasBoard({
           return element ? [element.getBoundingClientRect()] : [];
         });
         if (!rects.length) return;
-        setCamera(
+        flyTo(
           fitBounds(
             {
               minX: (Math.min(...rects.map((r) => r.left)) - view.left - x) / z,
@@ -3742,6 +3796,7 @@ function CanvasBoard({
             viewport.clientHeight,
             FIT_PADDING,
             ZOOM_MAX,
+            coveredEdges(),
           ),
         );
         return;
@@ -3763,7 +3818,7 @@ function CanvasBoard({
         maxX: (rect.right - view.left - x) / z,
         maxY: (rect.bottom - view.top - y) / z,
       };
-      setCamera(fitBounds(bounds, viewport.clientWidth, viewport.clientHeight, FIT_PADDING, ZOOM_MAX));
+      flyTo(fitBounds(bounds, viewport.clientWidth, viewport.clientHeight, FIT_PADDING, ZOOM_MAX, coveredEdges()));
     },
   };
 
@@ -4746,7 +4801,7 @@ function CanvasBoard({
       if (!canvasFocus || (event.target instanceof Element && typingIn(event.target))) return;
       // Figma's: Shift + 0 is 100%, Shift + 1 fits all, Shift + 2 fits the selection.
       // By key position, since Shift changes the character (and differs by layout).
-      const figmaView = event.shiftKey ? { Digit0: viewKeys.current.actualSize, Digit1: fitAll, Digit2: viewKeys.current.selection }[event.code] : undefined;
+      const figmaView = event.shiftKey ? { Digit0: viewKeys.current.actualSize, Digit1: () => fitAll(), Digit2: viewKeys.current.selection }[event.code] : undefined;
       if (figmaView) {
         event.preventDefault();
         figmaView();
@@ -5387,6 +5442,18 @@ function CanvasBoard({
           centre, and everything else in one bar at the top right. What the canvas tells the person is at
           the top centre (see canvas-messages below). The tools bar comes first: item reveals measure the
           first bar for the bottom margin. */}
+      {/* Not in Full screen. With the Inspect panel open, the panel sits under it (Minimap.tsx). */}
+      {!fullItem && (
+        <Minimap
+          read={mapPicture}
+          width={() => topBarRef.current?.offsetWidth ?? 0}
+          always={inspectTool && !!designSystem}
+          camera={camera}
+          viewportRef={viewportRef}
+          paintRef={minimapPaint}
+          onMove={(to, glide) => (glide ? flyTo : setCamera)(to)}
+        />
+      )}
       <div className="canvas-toolbar" data-place="tools" role="toolbar" aria-label={labels.toolsBar}>
           {/* One tool at a time. Interact is the default; Escape or V returns to it. */}
           <button
@@ -5458,13 +5525,13 @@ function CanvasBoard({
           trash while it holds something, the settings and controls, and Share last, at the corner, the
           one control that is about other people. The trash comes and goes at its group's left end, so
           Share and the gear never move. */}
-      <div className="canvas-toolbar" data-place="top" role="toolbar" aria-label={labels.canvasBar}>
+      <div ref={topBarRef} className="canvas-toolbar" data-place="top" role="toolbar" aria-label={labels.canvasBar}>
         <ZoomMenu
           level="100%"
           levelRef={zoomLabelRef}
           onZoomIn={() => zoomStep(1)}
           onZoomOut={() => zoomStep(-1)}
-          onFit={fitAll}
+          onFit={() => fitAll()}
           onActual={resetCamera}
         />
         <span className="canvas-separator" aria-hidden="true" />

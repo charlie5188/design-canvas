@@ -3,6 +3,7 @@ import { frameSource } from "./bridge";
 import { describeElement, pickElement } from "./dom";
 import { Icon, StatesIcon } from "./icons";
 import { labels } from "./labels";
+import { cameraBetween } from "./layout";
 import { ZoomMenu } from "./Zoom";
 import { namedSteps, opensNewTab, pathOf, RouteContext, type Screen, screenIndex, screensOf, stateCount } from "./routes";
 import type { CanvasItem } from "./types";
@@ -319,7 +320,7 @@ export function FlowView({
     const step = (now: number) => {
       const part = Math.min(1, (now - start) / 260);
       const eased = 1 - (1 - part) ** 3;
-      setCam({ x: from.x + (to.x - from.x) * eased, y: from.y + (to.y - from.y) * eased, z: from.z + (to.z - from.z) * eased });
+      setCam(cameraBetween(from, to, eased));
       if (part < 1) flight.current.frame = requestAnimationFrame(step);
       else stop();
     };
