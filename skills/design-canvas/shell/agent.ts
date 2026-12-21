@@ -3,7 +3,7 @@
 // downloading the canvas as a shared file.
 
 import { useEffect, useRef, useState } from "react";
-import { AGENT_EVENT, AGENT_PATH, type AgentReply, MAX_REPLY, NOTE_ID, REPLY_EVENT, SHARE_PATH } from "./channel.ts";
+import { AGENT_EVENT, AGENT_PATH, type AgentReply, MAX_REPLY, NOTE_ID, OPEN_FULL, REPLY_EVENT, SHARE_PATH } from "./channel.ts";
 import type { AgentState, AgentStatus, SharedFile } from "./agent-channel.ts";
 
 export type { AgentState, AgentStatus };
@@ -133,6 +133,8 @@ export async function sendToAgent(text: string): Promise<{ delivered: boolean; s
 export async function downloadSharedFile(
   leaveOut: { items: string[]; notes: string[]; sections: string[] },
   name: string,
+  /** The item the file opens full screen (FullScreen.tsx `OPEN_FULL`). */
+  openFull?: string,
 ): Promise<{ name: string; missing: string[] }> {
   const response = await fetch(SHARE_PATH, {
     method: "POST",
@@ -142,7 +144,12 @@ export async function downloadSharedFile(
   // A canvas whose vite.config lacks agentChannel() has no such endpoint.
   if (!response.ok) throw new Error(response.status === 404 ? "the canvas's vite config lacks agentChannel()" : await response.text());
   const file = (await response.json()) as SharedFile;
-  const url = URL.createObjectURL(new Blob([file.html], { type: "text/html" }));
+  // Said in the file's own first script, so it holds wherever the file opens: from disk, a web
+  // address, or embedded in Figma or Notion, where the page may have no address to write.
+  const html = openFull
+    ? file.html.replace(/<head[^>]*>/i, (head) => `${head}<script>window.${OPEN_FULL}=${JSON.stringify(openFull).replace(/</g, "\\u003c")}</script>`)
+    : file.html;
+  const url = URL.createObjectURL(new Blob([html], { type: "text/html" }));
   const link = document.createElement("a");
   link.href = url;
   link.download = name;

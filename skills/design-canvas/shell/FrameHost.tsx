@@ -560,8 +560,12 @@ export function FrameHost({
   const state = params.get("state");
   const Component = (state && item.states?.[route ? pathPart(route) : (item.path ?? "")]?.[state]) || (route && screenAt(item, route)) || item.component;
   shownRef.current = Component;
+  // In a frame the item fills the frame, which the page around it sizes as the item is resized:
+  // its layout follows the drag. The registry's size, which this page reads, only changes once
+  // the resize is saved, so a frame sized from it laid out at the old width until then.
+  const inFrame = !!context && window.parent !== window;
   const body = (
-    <div ref={rootRef} className="canvas-frame-root" style={{ inlineSize: item.width, blockSize: item.height }}>
+    <div ref={rootRef} className="canvas-frame-root" style={inFrame ? { inlineSize: "100%", blockSize: "100%" } : { inlineSize: item.width, blockSize: item.height }}>
       <RouteContext.Provider value={route ? pathPart(route) : (item.path ?? null)}>
         <LocationContext.Provider value={route || item.path ? locationIn(item, route ?? item.path ?? "") : null}>
           {Router ? (

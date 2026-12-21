@@ -16,6 +16,8 @@ export const NOTE_ID = /^[a-z0-9]{1,40}$/i;
 /** The canvas's version and the newest one on GitHub, so the page can offer an update. */
 export const VERSION_PATH = "/__design-canvas/version";
 export const SHARE_PATH = "/__design-canvas/share";
+/** In a shared file made from full screen: a global naming the item it opens full screen (FullScreen.tsx). */
+export const OPEN_FULL = "__designCanvasOpenFull";
 /** Moves, resizes, and text changes of registry entries, written into registry.tsx. */
 export const EDIT_PATH = "/__design-canvas/edit";
 /**

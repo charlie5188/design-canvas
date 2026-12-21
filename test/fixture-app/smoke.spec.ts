@@ -3173,14 +3173,59 @@ test('full screen shows an item over the canvas, goes to the others from its lis
     const download = page.waitForEvent('download')
     await panel.getByRole('button', { name: 'Download' }).click()
     expect(JSON.parse((await sent).postData()!).leaveOut.items).toEqual(['b', 'c'])
-    expect((await download).suggestedFilename()).toMatch(/^Smoke · Example/)
+    const shared = await download
+    expect(shared.suggestedFilename()).toMatch(/^Smoke · Example/)
     await expect(page.locator('.canvas-toast')).toContainText('Downloaded Smoke · Example')
+    // The file holds that item alone, so it opens as the person saw it: full screen.
+    const sharedPath = join(mkdtempSync(join(tmpdir(), 'design-canvas-share-')), shared.suggestedFilename())
+    await shared.saveAs(sharedPath)
+    const reader = await page.context().newPage()
+    await reader.goto(pathToFileURL(sharedPath).href)
+    await expect(reader.getByRole('dialog', { name: 'Example · replace me, full screen' })).toBeVisible()
+    await reader.close()
     // Escape returns to the canvas as it was.
     await expect(view.getByRole('button', { name: 'Share as an HTML file' })).toBeFocused()
     await page.keyboard.press('Escape')
     await expect(view).toHaveCount(0)
     await expect(page.locator('.canvas-viewport')).not.toHaveAttribute('inert', '')
     await expect(item).toBeVisible()
+    expect(errors).toEqual([])
+  } finally {
+    await restoreRegistry(page, original)
+  }
+})
+
+test('full screen resizes the item from its sides, both ways from the middle, and saves the size', async ({ page }) => {
+  const original = readFileSync(REGISTRY, 'utf8')
+  try {
+    const errors = collectErrors(page)
+    await page.goto('/#full=example')
+    const view = page.locator('.canvas-full')
+    const box = view.locator('.canvas-full-box')
+    await expect(box).toBeVisible()
+    await page.waitForTimeout(400)
+    const before = (await box.boundingBox())!
+    expect(Math.round(before.width)).toBe(360)
+    // Restart is there from the start, before the item was used.
+    await expect(view.getByRole('button', { name: 'Restart Example · replace me' })).toBeVisible()
+    // The side stays under the pointer: 50 px out on the right is 100 px wider, centred.
+    const edge = (await view.locator('.canvas-item-edge[data-edge="e"]').boundingBox())!
+    await page.mouse.move(edge.x + edge.width / 2, edge.y + edge.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(edge.x + edge.width / 2 + 50, edge.y + edge.height / 2, { steps: 6 })
+    // The page in the frame lays out at the new width during the drag, before anything is saved.
+    await expect
+      .poll(() => view.locator('iframe').evaluate((frame) => (frame as HTMLIFrameElement).contentDocument?.querySelector('.canvas-frame-root')?.getBoundingClientRect().width))
+      .toBe(460)
+    await page.mouse.up()
+    const after = (await box.boundingBox())!
+    expect(Math.round(after.width)).toBe(460)
+    expect(Math.round(after.x + after.width / 2)).toBe(Math.round(before.x + before.width / 2))
+    await expect.poll(() => readFileSync(REGISTRY, 'utf8')).toMatch(/width: 460,/)
+    // Back on the canvas, the same item.
+    await page.keyboard.press('Escape')
+    await expect(view).toHaveCount(0)
+    await expect(page.locator('.canvas-item[data-canvas-item="example"]')).toBeVisible()
     expect(errors).toEqual([])
   } finally {
     await restoreRegistry(page, original)
@@ -3325,8 +3370,6 @@ export const Help = () => (
     await expect(help).toHaveAttribute('data-arrived', '')
     await expect(help).not.toHaveAttribute('data-arrived', '')
     await expect(plain.getByRole('heading')).toHaveText('Plans')
-    // The item it went to shows its own first screen, so it has nothing to restart.
-    await expect(page.getByRole('button', { name: 'Restart Help page' })).toHaveCount(0)
     // From there too: the same tab stays in that item, and a new tab goes to the nearest item that shows the path, on that screen.
     await help.getByRole('link', { name: 'To checkout' }).click()
     await expect(page.locator('.canvas-toast')).toContainText('This item has no screen for /checkout')
@@ -3337,7 +3380,7 @@ export const Help = () => (
     await expect.poll(() => middle(page.locator('.canvas-item[data-canvas-item="example"]'))).toBeLessThan(2)
     await expect(page.locator('.canvas-item[data-canvas-item="example"]')).toHaveAttribute('data-front', 'true')
     await expect(help.getByRole('heading')).toHaveText('Help')
-    // That item was moved by a link in another one, so it offers Restart though nobody touched it.
+    // Restart takes that item, moved by a link in another one, back to its first screen.
     await zoomControl(page, 'Fit all')
     await page.locator('.canvas-item[data-canvas-item="example"] .canvas-name').hover()
     await page.getByRole('button', { name: 'Restart Example · replace me' }).click()
@@ -3474,11 +3517,10 @@ export const Checkout = () => {
       await page.getByRole('button', { name: `Restart ${name}` }).click()
       await expect(item.getByRole('heading'), name).toHaveText('Plans')
     }
-    // `start` opens the item at that screen, with its query, and there is nothing to restart.
+    // `start` opens the item at that screen, with its query.
     const started = page.locator('.canvas-item[data-canvas-item="started"] .canvas-preview')
     await expect(started.getByRole('heading')).toHaveText('Checkout')
     await expect(started.locator('[data-path]')).toHaveText('/checkout')
-    await expect(page.getByRole('button', { name: 'Restart Started' })).toHaveCount(0)
     // So does its own page.
     await page.goto('/frame.html?item=started')
     await expect(page.getByRole('heading')).toHaveText('Checkout')
@@ -3606,7 +3648,7 @@ export const Done = () => (
   }
 })
 
-test('an item that was used can be restarted by itself, in a frame too', async ({ page }) => {
+test('every item can be restarted by itself, in a frame too, also before it was used', async ({ page }) => {
   const original = readFileSync(REGISTRY, 'utf8')
   const example = readFileSync(EXAMPLE, 'utf8')
   try {
@@ -3650,38 +3692,40 @@ export function Example() {
     }
     await expect(contents.phone.getByRole('heading')).toHaveText('Step 1')
     await page.waitForTimeout(600)
-    // Not there until the item was used.
-    await expect(page.getByRole('button', { name: /^Restart / })).toHaveCount(0)
+    // There before the item was used: an opening (motion as the page appears) is worth seeing again.
+    await expect(restarts.example).toHaveCount(1)
+    await expect(restarts.phone).toHaveCount(1)
     for (const id of ['example', 'phone'] as const) {
       const other = id === 'example' ? 'phone' : 'example'
       await contents[id].getByRole('button', { name: 'Next' }).click()
       await contents[id].getByRole('button', { name: 'Next' }).click()
       await expect(contents[id].getByRole('heading')).toHaveText('Step 3')
-      // Only on the item that was used. It restarts that item and no other, with no page reload.
-      await expect(restarts[id]).toHaveCount(1)
-      await expect(restarts[other]).toHaveCount(0)
+      // It restarts that item and no other, with no page reload.
+      await contents[other].getByRole('button', { name: 'Next' }).click()
+      await expect(contents[other].getByRole('heading')).toHaveText('Step 2')
       await page.evaluate(() => ((window as unknown as { __samePage: boolean }).__samePage = true))
       await page.locator(`.canvas-item[data-canvas-item="${id}"] .canvas-name`).hover()
       await restarts[id].click()
       await expect(contents[id].getByRole('heading')).toHaveText('Step 1')
-      await expect(restarts[id]).toHaveCount(0)
+      await expect(contents[other].getByRole('heading')).toHaveText('Step 2')
+      await expect(restarts[id]).toHaveCount(1)
       expect(await page.evaluate(() => (window as unknown as { __samePage?: boolean }).__samePage)).toBe(true)
       // It can be used and restarted again.
       await contents[id].getByRole('button', { name: 'Next' }).click()
       await expect(contents[id].getByRole('heading')).toHaveText('Step 2')
-      await expect(restarts[id]).toHaveCount(1)
       await page.locator(`.canvas-item[data-canvas-item="${id}"] .canvas-name`).hover()
       await restarts[id].click()
       await expect(contents[id].getByRole('heading')).toHaveText('Step 1')
+      await page.locator(`.canvas-item[data-canvas-item="${other}"] .canvas-name`).hover()
+      await restarts[other].click()
+      await expect(contents[other].getByRole('heading')).toHaveText('Step 1')
     }
-    // A click in Ask agent mode does not use the item: the button is not pressed, and no Restart shows.
+    // A click in Ask agent mode does not use the item: the button is not pressed.
     await page.getByRole('button', { name: 'Ask agent', exact: true }).click()
     await contents.example.getByRole('button', { name: 'Next' }).click()
     await page.keyboard.press('Escape')
     await page.keyboard.press('Escape')
     await expect(contents.example.getByRole('heading')).toHaveText('Step 1')
-    await page.waitForTimeout(700)
-    await expect(page.getByRole('button', { name: /^Restart / })).toHaveCount(0)
     expect(errors).toEqual([])
   } finally {
     if (readFileSync(EXAMPLE, 'utf8') !== example) {
@@ -3851,10 +3895,17 @@ test('a pin stays on its element when its item is resized, in a frame too', asyn
       await page.mouse.move(edge.x + edge.width / 2 + 100, edge.y + edge.height / 2, { steps: 6 })
       await page.mouse.up()
       // The text is wider now, and the pin is at the same place in it: it went with the text.
-      // (A framed item lays out again only once its new size is saved, a moment later.)
+      // A framed item lays out again as it is dragged, as a plain one does.
       await expect.poll(async () => (await place(id)).width, { message: id, timeout: 15_000 }).toBeGreaterThan(before.width + 50)
       await expect.poll(async () => Math.abs((await place(id)).share - before.share), { message: id }).toBeLessThan(0.03)
     }
+    // The new sizes are saved once the person pauses, and the reload waits until the dev server
+    // serves them: on GitHub's slower runner it still served the old registry for a moment after
+    // the write, and the reload showed the old sizes.
+    // Both entries, as the file has them and as the server compiles them (one field to a line).
+    const resized = /id: "example"[^}]*width: 4\d\d[\s\S]*id: "phone"[^}]*width: 4\d\d/
+    await expect.poll(() => readFileSync(REGISTRY, 'utf8')).toMatch(resized)
+    await expect.poll(async () => (await (await page.request.get('/registry.tsx')).text()).match(resized) !== null, { timeout: 15_000 }).toBe(true)
     // The new places are kept. place() reads the text and then the pin, so it is asked until the
     // page is still: one read during the reload once caught the text before the camera was applied
     // and the pin after it, on GitHub's slower runner.

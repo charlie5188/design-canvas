@@ -99,7 +99,7 @@ import { InspectPanel } from "./Inspect";
 import { type InspectRecord, useInspect } from "./inspect-edit";
 import { type DesignSystem, frameScope, type InspectScope, reader } from "./inspect-read";
 import { type FlowStep, FlowView } from "./FlowView";
-import { FullScreen, fullScreenInAddress, showFullScreenInAddress } from "./FullScreen";
+import { FullScreen, fullScreenAtStart, fullScreenInAddress, showFullScreenInAddress } from "./FullScreen";
 import { opensNewTab, screenIndex, screensOf } from "./routes";
 import { useOnScreen, type ViewBox, type ViewInput, type ViewScreen } from "./on-screen";
 import { labels } from "./labels";
@@ -442,7 +442,7 @@ function CanvasBoard({
   // Full screen (FullScreen.tsx): the item it shows, and the screen and state that item started at
   // there. A link to the canvas can name an item to open full screen (FullScreen.tsx says how).
   const [full, setFull] = useState<{ id: string; screen?: string; state?: string } | null>(() => {
-    const id = fullScreenInAddress();
+    const id = fullScreenAtStart();
     return id ? { id } : null;
   });
   // Items the saved layout already knows. Anything else is new and gets
@@ -2972,6 +2972,19 @@ function CanvasBoard({
     (event: ReactPointerEvent<HTMLElement>, item: CanvasItem, edge: ResizeEdge) => resizeItemImpl.current(event, item, edge),
     [],
   );
+  // Full screen resizes the same item: its size shows on the canvas too and is saved the same way.
+  // The view does the pointer math (it is centred, not on the board); this sets the size.
+  const fullResize = {
+    size: (item: CanvasItem, w: number, h: number, e: PointerEvent, edge: ResizeEdge) => {
+      sizeTip(e, w, h, edge);
+      const raw = itemsRawRef.current.find((entry) => entry.id === item.id);
+      if (raw) setSizes((prev) => ({ ...prev, [item.id]: { w, h, bw: raw.width, bh: raw.height } }));
+    },
+    done: () => {
+      sizeTip(null);
+      queueSave();
+    },
+  };
 
   const boundsOf = useCallback(
     (targets: CanvasItem[]) => {
@@ -5650,6 +5663,7 @@ function CanvasBoard({
           onStep={openFullScreen}
           onClose={closeFullScreen}
           onNotice={notify}
+          resize={shared ? undefined : fullResize}
           share={!shared && <ShareButton buttonRef={shareButtonRef} busy={sharing} open={shareOpen} onClick={toggleShare} />}
         />
       )}
