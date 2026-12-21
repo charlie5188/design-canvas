@@ -563,9 +563,13 @@ export function FrameHost({
   // In a frame the item fills the frame, which the page around it sizes as the item is resized:
   // its layout follows the drag. The registry's size, which this page reads, only changes once
   // the resize is saved, so a frame sized from it laid out at the old width until then.
+  // Viewport units, not percent: this page's viewport is the frame, whatever is around the root.
+  // The project's providers may wrap it in an element with no height (a design system's provider
+  // div), and a percent height then fell back to the content's: the page sat short at the top.
+  // No scrollbar comes of it, since html and body never scroll (canvas.css).
   const inFrame = !!context && window.parent !== window;
   const body = (
-    <div ref={rootRef} className="canvas-frame-root" style={inFrame ? { inlineSize: "100%", blockSize: "100%" } : { inlineSize: item.width, blockSize: item.height }}>
+    <div ref={rootRef} className="canvas-frame-root" style={inFrame ? { inlineSize: "100vw", blockSize: "100vh" } : { inlineSize: item.width, blockSize: item.height }}>
       <RouteContext.Provider value={route ? pathPart(route) : (item.path ?? null)}>
         <LocationContext.Provider value={route || item.path ? locationIn(item, route ?? item.path ?? "") : null}>
           {Router ? (

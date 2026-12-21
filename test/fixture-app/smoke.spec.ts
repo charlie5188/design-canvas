@@ -31,6 +31,7 @@ const REGISTRY = 'design-canvas/smoke/registry.tsx'
 const EXAMPLE = 'design-canvas/smoke/items/Example.tsx'
 const STYLED = 'design-canvas/smoke/items/Styled.tsx'
 const STYLED_CSS = 'design-canvas/smoke/items/styled.css'
+const PROVIDERS = 'design-canvas/smoke/providers.tsx'
 // The registry as installed. Every test starts from it.
 const INSTALLED = readFileSync(REGISTRY, 'utf8')
 
@@ -3914,6 +3915,72 @@ test('a pin stays on its element when its item is resized, in a frame too', asyn
     for (const id of ids) await expect.poll(async () => Math.abs((await place(id)).share - 0.8), { message: id }).toBeLessThan(0.03)
     expect(errors).toEqual([])
   } finally {
+    await restoreRegistry(page, original)
+  }
+})
+
+// A design system's provider usually renders an element around the page, not a fragment as the
+// kit's does. That element has no height, so a frame root sized in percent of its parent was only
+// as tall as its content: a 1310 × 800 page showed 509 px tall, at the top of its frame.
+test('a viewport item fills its frame when Providers wraps the page in an element, on its own page and while it is resized', async ({ page }) => {
+  const errors = collectErrors(page)
+  const original = readFileSync(REGISTRY, 'utf8')
+  const providers = readFileSync(PROVIDERS, 'utf8')
+  const servesWrapper = async () => (await (await page.request.get('/providers.tsx')).text()).includes('data-wraps')
+  // The page in a frame: its root's size, the frame's own, and how far the page reaches (more
+  // than the frame would be a scrollbar, or a cut edge).
+  const read = (frame: Locator) =>
+    frame.evaluate((element) => {
+      const view = (element as HTMLIFrameElement).contentWindow!
+      const root = view.document.querySelector('[data-wraps] > .canvas-frame-root')?.getBoundingClientRect()
+      const reach = view.document.documentElement
+      return root && { root: [root.width, root.height], frame: [view.innerWidth, view.innerHeight], reach: [reach.scrollWidth, reach.scrollHeight] }
+    })
+  try {
+    writeFileSync(PROVIDERS, providers.replace('<>{children}</>', '<div data-wraps="">{children}</div>'))
+    expect(readFileSync(PROVIDERS, 'utf8')).toContain('data-wraps')
+    writeFileSync(
+      REGISTRY,
+      original.replace(/\];\s*$/, '  { id: "phone", name: "Phone", component: Example, x: 0, y: 240, width: 375, height: 300, viewport: true },\n];\n'),
+    )
+    await expect
+      .poll(async () => (await (await page.request.get('/registry.tsx')).text()).includes('id: "phone"'), { timeout: 15_000 })
+      .toBe(true)
+    await expect.poll(servesWrapper, { timeout: 15_000 }).toBe(true)
+
+    // Opened on their own, both kinds keep the registry's size: a plain item's root, and the
+    // frame a viewport item gets around it.
+    await page.goto('/frame.html?item=example')
+    await expect(page.locator('[data-wraps] .canvas-frame-root')).toContainText('Canvas is ready')
+    const alone = (await page.locator('.canvas-frame-root').boundingBox())!
+    expect([alone.width, alone.height]).toEqual([360, 180])
+    await page.goto('/frame.html?item=phone')
+    await expect.poll(() => read(page.locator('iframe.canvas-frame'))).toEqual({ root: [375, 300], frame: [375, 300], reach: [375, 300] })
+
+    // On the canvas the root is as tall as the frame, not as its two lines of text.
+    await page.goto('/')
+    const frame = page.locator('.canvas-item[data-canvas-item="phone"] iframe')
+    await expect.poll(() => read(frame)).toEqual({ root: [375, 300], frame: [375, 300], reach: [375, 300] })
+    // And it follows the frame while a corner is dragged, before the new size is saved.
+    const corner = (await page.locator('.canvas-item[data-canvas-item="phone"] .canvas-item-edge[data-edge="se"]').boundingBox())!
+    await page.mouse.move(corner.x + corner.width / 2, corner.y + corner.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(corner.x + corner.width / 2 + 60, corner.y + corner.height / 2 + 40, { steps: 6 })
+    await expect
+      .poll(async () => {
+        const now = await read(frame)
+        return !!now && now.frame[0] > 375 && now.frame[1] > 300 && now.root.join() === now.frame.join() && now.reach.join() === now.frame.join()
+      })
+      .toBe(true)
+    await page.mouse.up()
+    // Saved before the registry goes back, so the write cannot land in the next test.
+    await expect.poll(() => readFileSync(REGISTRY, 'utf8')).not.toMatch(/id: "phone"[^}]*height: 300/)
+    expect(errors).toEqual([])
+  } finally {
+    if (readFileSync(PROVIDERS, 'utf8') !== providers) {
+      writeFileSync(PROVIDERS, providers)
+      await expect.poll(servesWrapper, { timeout: 15_000 }).toBe(false).catch(() => {})
+    }
     await restoreRegistry(page, original)
   }
 })
