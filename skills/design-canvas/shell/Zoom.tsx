@@ -20,6 +20,7 @@ export function ZoomMenu({
   onZoomOut,
   onFit,
   onActual,
+  map,
 }: {
   level: string;
   levelRef?: Ref<HTMLSpanElement>;
@@ -28,6 +29,8 @@ export function ZoomMenu({
   onZoomOut: () => void;
   onFit: () => void;
   onActual: () => void;
+  /** The map's switch, where there is a map (the canvas, not Full screen). */
+  map?: { shown: boolean; onToggle: () => void };
 }) {
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLSpanElement>(null);
@@ -52,6 +55,8 @@ export function ZoomMenu({
     // The same keys the controls panel lists (labels.helpGroups).
     { label: labels.fitAll, keys: ["1"], run: onFit },
     { label: labels.resetCamera, keys: ["0"], run: onActual },
+    // Last, and worded as what a click does: it is a preference, not a place to go.
+    ...(map ? [{ label: map.shown ? labels.hideMap : labels.showMap, keys: ["M"], run: map.onToggle }] : []),
   ];
   return (
     <span className="canvas-help" ref={wrap}>

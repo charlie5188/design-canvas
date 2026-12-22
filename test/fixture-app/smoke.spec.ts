@@ -1611,6 +1611,41 @@ test('the zoom buttons and keys step between fixed levels', async ({ page }) => 
   expect(errors).toEqual([])
 })
 
+test('the map can be turned off in the zoom menu or with M, and stays off after a reload', async ({ page }) => {
+  const errors = collectErrors(page)
+  await page.goto('/')
+  await expect(page.locator('.canvas-item[data-canvas-item="example"]')).toBeVisible()
+  await page.waitForTimeout(600)
+  const map = page.locator('.canvas-minimap')
+  // A small window, zoomed in until the one item no longer fits, so the map shows.
+  await page.setViewportSize({ width: 700, height: 500 })
+  await zoomControl(page, 'Reset view (actual size)')
+  await zoomControl(page, 'Zoom in')
+  await zoomControl(page, 'Zoom in')
+  await page.keyboard.press('Escape')
+  await expect(map).toHaveAttribute('data-shown', '')
+  // Small: it sits over the board.
+  const box = (await map.boundingBox())!
+  expect(box.width).toBeLessThanOrEqual(176)
+  expect(box.height).toBeLessThanOrEqual(112)
+  await zoomControl(page, 'Hide map')
+  await expect(map).toHaveCount(0)
+  await page.reload()
+  await expect(page.locator('.canvas-item[data-canvas-item="example"]')).toBeVisible()
+  await page.waitForTimeout(600)
+  await expect(map).toHaveCount(0)
+  // M brings it back, and the menu says what a click does now.
+  await page.mouse.move(400, 300)
+  await page.locator('.canvas-viewport').focus()
+  await page.keyboard.press('m')
+  await expect(map).toHaveAttribute('data-shown', '')
+  await zoomControl(page, 'Hide map')
+  await expect(map).toHaveCount(0)
+  await zoomControl(page, 'Show map')
+  await expect(map).toHaveAttribute('data-shown', '')
+  expect(errors).toEqual([])
+})
+
 test('Fit all takes in items far apart, below the old 10% limit', async ({ page }) => {
   const original = readFileSync(REGISTRY, 'utf8')
   try {

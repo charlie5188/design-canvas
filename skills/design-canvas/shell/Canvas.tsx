@@ -127,7 +127,7 @@ import {
   zoomAt,
 } from "./layout";
 import { ToastView, useNotices, useOpeningChecks, writeClipboard } from "./Notices";
-import { type Background, loadBackground, saveBackground } from "./Settings";
+import { type Background, loadBackground, loadMapShown, saveBackground, saveMapShown } from "./Settings";
 import { ShareButton, SharePanel, useShare } from "./Share";
 import { type ThemeStore, useThemeId } from "./theme";
 import { TrashButton, TrashDialog, useTrash, useTrashList } from "./Trash";
@@ -406,6 +406,15 @@ function CanvasBoard({
   }
   const themeId = useThemeId(theme);
   const [background, setBackgroundState] = useState<Background>(() => loadBackground(storageKey));
+  // The map's switch (Settings.tsx): off, it never shows, with the Inspect panel open too.
+  const [mapShown, setMapShown] = useState(loadMapShown);
+  const toggleMapRef = useRef(() => {});
+  const toggleMap = () =>
+    setMapShown((shown) => {
+      saveMapShown(!shown);
+      return !shown;
+    });
+  toggleMapRef.current = toggleMap;
   const setBackground = (value: Background) => {
     setBackgroundState(value);
     saveBackground(storageKey, value);
@@ -4837,6 +4846,9 @@ function CanvasBoard({
       } else if (event.key === "1") {
         event.preventDefault();
         fitAll();
+      } else if (event.key.toLowerCase() === "m" && !event.shiftKey && !event.repeat) {
+        event.preventDefault();
+        toggleMapRef.current();
       }
     };
 
@@ -5456,7 +5468,7 @@ function CanvasBoard({
           the top centre (see canvas-messages below). The tools bar comes first: item reveals measure the
           first bar for the bottom margin. */}
       {/* Not in Full screen. With the Inspect panel open, the panel sits under it (Minimap.tsx). */}
-      {!fullItem && (
+      {!fullItem && mapShown && (
         <Minimap
           read={mapPicture}
           width={() => topBarRef.current?.offsetWidth ?? 0}
@@ -5546,6 +5558,7 @@ function CanvasBoard({
           onZoomOut={() => zoomStep(-1)}
           onFit={() => fitAll()}
           onActual={resetCamera}
+          map={{ shown: mapShown, onToggle: toggleMap }}
         />
         <span className="canvas-separator" aria-hidden="true" />
         {theme && theme.options.length > 1 && (
