@@ -29,6 +29,7 @@ export const labels = {
         { what: "Zoom to the selection", how: "`Shift` `2`" },
         { what: "Reset the view", how: "`0`" },
         { what: "Pan and zoom with keys", how: "Arrows, `+` `−`" },
+        { what: "Show or hide the map", how: "`M`" },
       ],
     },
     {
@@ -86,6 +87,8 @@ export const labels = {
   zoomOut: "Zoom out",
   fitAll: "Fit all",
   resetCamera: "Reset view (actual size)",
+  showMap: "Show map",
+  hideMap: "Hide map",
   fullScreen: (name: string) => `Show ${name} full screen`,
   fullScreenHint: "Full screen",
   fullScreenOf: (name: string) => `${name}, full screen`,

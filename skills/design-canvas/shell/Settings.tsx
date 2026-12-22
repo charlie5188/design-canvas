@@ -26,3 +26,27 @@ export function saveBackground(storageKey: string, value: Background) {
     // Storage may be unavailable; the choice lasts until the page closes.
   }
 }
+
+/**
+ * Whether the map (Minimap.tsx) may show. It already hides itself while the whole board fits in
+ * the window; this is for a person who finds it in the way on a board that does not, such as
+ * while using a prototype under it. Their preference, kept in this browser for every canvas
+ * here, since a person who does not want the map does not want it on the next board either.
+ * Changed in the zoom menu or with M.
+ */
+const MAP_KEY = "design-canvas:map";
+export function loadMapShown(): boolean {
+  try {
+    return window.localStorage.getItem(MAP_KEY) !== "off";
+  } catch {
+    return true;
+  }
+}
+export function saveMapShown(shown: boolean) {
+  try {
+    if (shown) window.localStorage.removeItem(MAP_KEY);
+    else window.localStorage.setItem(MAP_KEY, "off");
+  } catch {
+    // Storage may be unavailable; the choice lasts until the page closes.
+  }
+}

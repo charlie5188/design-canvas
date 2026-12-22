@@ -550,7 +550,7 @@ body,
 .canvas-toolbar[data-place="top"] {
   inset-block: 16px auto;
 }
-/* The map (Minimap.tsx): the whole board small, hung under the top-right bar and as wide as it.
+/* The map (Minimap.tsx): the whole board small, hung under the top-right bar, on its right edge.
    Opaque, like the bars, so the board never shows through it. It fades in and out with the zoom;
    while faded it takes no pointer, so the canvas under it works. Its size is set from the board's
    shape. Things on it are quiet greys; a picked version is in the pick's color. */

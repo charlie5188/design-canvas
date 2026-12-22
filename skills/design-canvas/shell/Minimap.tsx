@@ -6,8 +6,10 @@
 // small board never shows it. It depends on the zoom only, never on the pan, so panning around
 // never makes it come and go.
 //
-// Where: hung under the top-right bar, as wide as the bar, so the zoom level sits right above the
-// map and the canvas keeps its controls in two places (tools at the bottom centre, the rest at the
+// A person can also turn it off, in the zoom menu or with M (Settings.tsx); then it never shows.
+//
+// Where: hung under the top-right bar, on its right edge and no wider than it, so the canvas keeps
+// its controls in two places (tools at the bottom centre, the rest at the
 // top right) rather than a third corner. The Inspect panel takes the same column, under the map:
 // while it is open the map always shows (fits or not) and keeps its room, `--canvas-minimap-room` on
 // the canvas, so the panel holds still while the person zooms instead of jumping up and down as the
@@ -30,9 +32,12 @@ import type { Bounds, Camera } from "./layout";
 export type MapShape = { x: number; y: number; w: number; h: number; name?: string; picked?: boolean };
 export type MapPicture = { bounds: Bounds | null; items: MapShape[]; sections: MapShape[]; notes: MapShape[] };
 
-/** The map's width when the bar cannot be measured, and its tallest, in screen pixels. */
-const FALLBACK_W = 260;
-const MAX_H = 140;
+/** The map's widest (never wider than the bar) and tallest, in screen pixels. Small on purpose: it
+ *  sits over the board, often over a version a person is using. A section's name still reads at this size. */
+const MAX_W = 176;
+const MAX_H = 112;
+/** Its narrowest, for a tall thin board, so it stays easy to hit. */
+const MIN_W = 72;
 /** Room around the board inside the map, as a part of its size, so edge items do not touch the frame. */
 const PAD = 0.06;
 /** A press that moves less than this, in screen pixels, is a click. */
@@ -54,7 +59,7 @@ export function Minimap({
 }: {
   /** What is on the board now. Read after each render of the canvas, as it measures the items. */
   read: () => MapPicture;
-  /** The width to take, the top-right bar's. */
+  /** The most width to take, the top-right bar's. */
   width: () => number;
   /** Show whether or not the board fits, and keep the room under the bar (the Inspect panel is open). */
   always?: boolean;
@@ -114,10 +119,11 @@ export function Minimap({
     const b = picture.bounds;
     const bw = (b.maxX - b.minX) * (1 + PAD * 2);
     const bh = (b.maxY - b.minY) * (1 + PAD * 2);
-    // The bar's width, with the Inspect panel open too (the panel keeps the width it needs). A tall
-    // board is centred across it.
-    const w = Math.round(width() || FALLBACK_W);
-    const s = Math.min(w / Math.max(1, bw), MAX_H / Math.max(1, bh));
+    // As wide as its drawing and no wider, so it covers no more of the board than it uses: a tall
+    // board gets a narrow map, on the bar's right edge. Never wider than the bar above it.
+    const most = Math.min(MAX_W, Math.round(width()) || MAX_W);
+    const s = Math.min(most / Math.max(1, bw), MAX_H / Math.max(1, bh));
+    const w = Math.max(Math.min(MIN_W, most), Math.round(bw * s));
     const map: Scale = { s, ox: b.minX - (b.maxX - b.minX) * PAD, oy: b.minY - (b.maxY - b.minY) * PAD, dx: (w - bw * s) / 2, w, h: Math.round(bh * s) };
     const key = JSON.stringify([map, picture.items, picture.sections, picture.notes]);
     if (key !== drawn.current) {
