@@ -166,17 +166,25 @@ export function locationIn(item: CanvasItem, location: string): Location {
 }
 
 /**
- * The steps the registry names (`steps`), as screen indexes and the control's words. A step from
- * or to a path the item does not show is left out: the flow view draws only its own screens.
+ * The steps the registry names (`steps`), as screen indexes, the control's words, and, for a
+ * control that leads to more than one screen, the condition (`when`) it leads to this one on.
+ * A step from or to a path the item does not show is left out: the flow view draws only its own
+ * screens. Two screens have one arrow from the one to the other, so a control that leads to the
+ * same screen on two conditions has both on it, and of two controls the first is named, as for links.
  */
-export function namedSteps(item: CanvasItem): { from: number; to: number; label: string }[] {
-  const out: { from: number; to: number; label: string }[] = [];
+export function namedSteps(item: CanvasItem): { from: number; to: number; label: string; when?: string }[] {
+  const out: { from: number; to: number; label: string; when?: string }[] = [];
   for (const [path, controls] of Object.entries(item.steps ?? {})) {
     // The item's own screen is listed by its `path`, or by "" when it names none.
     const from = path === "" || path === (item.path ?? "") ? 0 : screenIndex(item, path);
-    for (const [label, location] of Object.entries(controls)) {
-      const to = screenIndex(item, location);
-      if (from >= 0 && to >= 0 && to !== from) out.push({ from, to, label });
+    for (const [label, leads] of Object.entries(controls)) {
+      for (const [when, location] of typeof leads === "string" ? [["", leads] as const] : Object.entries(leads)) {
+        const to = screenIndex(item, location);
+        if (from < 0 || to < 0 || to === from) continue;
+        const known = out.find((step) => step.from === from && step.to === to);
+        if (!known) out.push({ from, to, label, ...(when && { when }) });
+        else if (known.label === label && when) known.when = known.when ? `${known.when} / ${when}` : when;
+      }
     }
   }
   return out;

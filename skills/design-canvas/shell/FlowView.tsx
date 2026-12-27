@@ -31,6 +31,13 @@ import type { CanvasItem } from "./types";
 //   that code makes (a router call in a click handler) cannot be read without running it: the
 //   agent names it in the registry (`steps`), so the arrow and the layout are right from the
 //   start; else it gets an arrow once the person has made that step in the item (`learned`).
+// - One control can lead to two screens: Pay goes to the receipt, or to a declined card. The
+//   agent names the condition of each (`steps`), and the arrow says it after the control's words.
+//   No node for the decision itself: the arrows already leave from the screen it is made on, and
+//   a box that is not a screen would make the flow longer to say what two words say.
+// - The pointer on a screen (or on a state under it), or the keyboard's focus, dims every arrow
+//   that neither leaves it nor leads to it. With a branch and a loop or two, which line belongs
+//   to which screen was hard to follow. Nothing else changes, so the pointer can rest anywhere.
 // - Every state of a screen (types.ts `states`) is laid out under it, in a column, named, so the
 //   whole design is seen at once, for a handoff or a review: the flow reads left to right, its
 //   conditions top to bottom, as a component's variants do in a design tool. The arrows join the
@@ -83,6 +90,9 @@ const PAD_X = 48;
 const PAD_Y = 32;
 /** Between the lanes that steps back or past a screen loop along, under the layout. */
 const LANE = 18;
+/** Around the lanes of steps that cross between two rows (room for a turn and an arrow's head), and between two of those lanes at least. */
+const CROSS_PAD = 26;
+const CROSS_LANE = 22;
 /** How many characters fit on one line of an arrow between two screens; such a label has two lines at most. */
 const SHORT_LINE = 17;
 /** The smallest screens are laid out at; past that the view opens zoomed out further. */
@@ -147,7 +157,7 @@ function Shown({ screen, state }: { screen: Screen; state?: string }) {
 const tileKey = (index: number, state?: string) => `${index}\n${state ?? ""}`;
 
 /** A step from one screen to another, and the words on the control that makes it. */
-export type FlowStep = { from: number; to: number; label?: string };
+export type FlowStep = { from: number; to: number; label?: string; /** The condition the control leads there on. */ when?: string };
 type Edge = FlowStep;
 
 /**
@@ -261,6 +271,8 @@ export function FlowView({
   // The screen a click brought close; a second click on it goes back to the whole flow. Any other
   // move of the view lets go of it.
   const [focused, setFocused] = useState<string | null>(null);
+  // The screen under the pointer, or with the keyboard's focus: its arrows stay, the others dim.
+  const [traced, setTraced] = useState<number | null>(null);
   const fitted = useRef(false);
   // The words on arrows read at 12px at the zoom the view opens at, which shows the whole flow,
   // and keep that size zoomed in further (see the top). The zoom the view opened at.
@@ -453,7 +465,12 @@ export function FlowView({
   const named = namedSteps(item);
   const same = (a: Edge) => (b: Edge) => a.from === b.from && a.to === b.to;
   const edges = [
-    ...linked.map((l) => (l.label ? l : { ...l, label: named.find(same(l))?.label ?? learned.find(same(l))?.label })),
+    ...linked.map((l) => {
+      const own = named.find(same(l));
+      const label = l.label ?? own?.label ?? learned.find(same(l))?.label;
+      // The condition belongs to the control the registry names, not to another one with a link there.
+      return { ...l, label, when: own?.label === label ? own?.when : undefined };
+    }),
     ...named.filter((n) => !linked.some(same(n))),
     ...learned.filter((e) => !linked.some(same(e)) && !named.some(same(e))),
   ].filter(
@@ -476,11 +493,27 @@ export function FlowView({
   // Each screen's column: the screen, then its states under it. A row is as tall as its tallest column.
   const stackOf = (index: number) => h + (screens[index]?.states.length ?? 0) * (STACK + h);
   const rowHeights = Array.from({ length: rows }, (_, row) => HEAD + Math.max(h, ...placed.flatMap((p, index) => (p.row === row ? [stackOf(index)] : []))));
-  const rowTop = (row: number) => rowHeights.slice(0, row).reduce((sum, rh) => sum + rh + ROW_GAP, 0);
   const lanes = edges.filter((e) => route(placed, e) === "loop").length;
   const overLanes = edges.filter((e) => route(placed, e) === "over").length;
   const top = PAD_Y + PANEL + (overLanes ? 16 + overLanes * LANE : 0);
-  const height = top + PAD_Y + PANEL + rowTop(rows - 1) + rowHeights[rows - 1]! + (lanes ? 16 + lanes * LANE : 0);
+  // The gap under a row holds a lane for each step that crosses to another column there, and
+  // under the lanes the words of the straight steps, so no line runs through words that are not
+  // its own. The words keep 12px on screen at the zoom the view opens at, so a flow that opens
+  // zoomed out needs its lanes further apart: that zoom is worked out from the rows without them.
+  const crossed = crossings(placed, edges, w);
+  const plainHeight = top + rowHeights.reduce((sum, rh) => sum + rh, 0) + (rows - 1) * ROW_GAP + PAD_Y + PANEL;
+  const wordsAt = 1 / Math.max(MIN_ZOOM, Math.min(1, (size.h - 2 * BARS) / plainHeight, size.w / (PAD_X * 2 + cols * w + (cols - 1) * GAP)));
+  const crossLane = Math.max(CROSS_LANE, 17 * wordsAt);
+  const rowGaps: RowGap[] = Array.from({ length: rows - 1 }, (_, row) => {
+    const count = [...crossed.values()].filter((c) => c.gap === row).length;
+    const straight = edges.filter((e) => e.label && placed[e.from]?.col === placed[e.to]?.col && Math.max(placed[e.from]!.row, placed[e.to]!.row) - 1 === row);
+    const words = count && straight.length ? (straight.some((e) => e.when) ? 2 : 1) * 14 * wordsAt : 0;
+    const height = count ? Math.max(ROW_GAP, 2 * PANEL + 2 * CROSS_PAD + (count - 1) * crossLane + words) : ROW_GAP;
+    return { count, words, height };
+  });
+  const rowTop = (row: number) => rowHeights.slice(0, row).reduce((sum, rh, r) => sum + rh + rowGaps[r]!.height, 0);
+  const under = PAD_Y + PANEL + (lanes ? 16 + lanes * LANE : 0);
+  const height = top + rowTop(rows - 1) + rowHeights[rows - 1]! + under;
   // The words between two screens need GAP on screen at the zoom the view opens at. A flow wider
   // than the window opens zoomed out, which narrows the gaps under its words: then each gap grows
   // so it is still `room` wide on screen. That is the zoom fitCam finds, worked out beforehand:
@@ -552,6 +585,13 @@ export function FlowView({
         data-state={state}
         data-row={placed[index]?.row}
         style={{ left: x, top: y - HEAD_ROW, inlineSize: w }}
+        onPointerEnter={() => setTraced(index)}
+        // Lets go only of its own screen: a press on the next one takes the focus from this one
+        // after the pointer has already moved there.
+        onPointerLeave={() => setTraced((was) => (was === index ? null : was))}
+        // Only the keyboard's focus: a click leaves the focus on the screen, and the pointer moves on.
+        onFocus={(event) => event.target.matches(":focus-visible") && setTraced(index)}
+        onBlur={() => setTraced((was) => (was === index ? null : was))}
       >
         <div className="canvas-flow-head">
           {state && <StatesIcon />}
@@ -807,7 +847,7 @@ export function FlowView({
               ...tiles,
             ];
           })}
-          <Arrows edges={edges} layout={boxesAt} places={placed} gap={gap} lineChars={lineChars} unzoom={1 / cam.z} label={wordsUnit} />
+          <Arrows edges={edges} layout={boxesAt} places={placed} gap={gap} lineChars={lineChars} unzoom={1 / cam.z} label={wordsUnit} traced={traced} crossed={crossed} rowGaps={rowGaps} crossLane={crossLane} />
         </div>
       </div>
     </div>
@@ -828,9 +868,61 @@ function route(places: readonly Place[], step: { from: number; to: number }): "n
   return "loop";
 }
 
+/** The gap under a row: how many steps cross in it, the room under them for the straight steps' words, and its height. */
+type RowGap = { count: number; words: number; height: number };
+/** A step that goes to another row and another column: the gap and lane it crosses in, and where on each screen it meets it, from its middle. */
+type Crossing = { gap: number; lane: number; upper: number; lower: number };
+
+/**
+ * A lane for each step that crosses to another row and another column, and a place of its own on
+ * both screens' edges. Two outcomes of one control, and the ways back from them, cross in the same
+ * gap: drawn through its middle they lay on each other, words and all.
+ *
+ * The lanes are given out so that lines cross only where their screens do. Of the steps between a
+ * screen and one below it to the right, the one to the nearest column on the left has the lowest
+ * lane; those to the left are the mirror of this, under them. In one column of a gap every line
+ * up or down has its own place, on the side it goes to, clear of a straight arrow (or two, there
+ * and back).
+ */
+export function crossings(places: readonly Place[], steps: readonly Edge[], w: number): Map<Edge, Crossing> {
+  const between = steps.flatMap((step) => {
+    const a = places[step.from];
+    const b = places[step.to];
+    if (!a || !b || a.row === b.row) return [];
+    const [upper, lower] = a.row < b.row ? [a, b] : [b, a];
+    return [{ step, upper, lower, gap: lower.row - 1, side: Math.sign(lower.col - upper.col) }];
+  });
+  const out = new Map<Edge, Crossing>();
+  // From the lowest lane up.
+  const crossing = between
+    .filter((s) => s.side)
+    .sort((x, y) => x.side - y.side || x.side * (x.lower.col - y.lower.col) || x.side * (x.upper.col - y.upper.col));
+  const lanes: Record<number, number> = {};
+  for (const { step, gap } of crossing) out.set(step, { gap, lane: (lanes[gap] = (lanes[gap] ?? 0) + 1), upper: 0, lower: 0 });
+  for (const gap of Object.keys(lanes).map(Number)) {
+    const here = crossing.filter((s) => s.gap === gap);
+    for (const col of new Set(here.flatMap((s) => [s.upper.col, s.lower.col]))) {
+      const straight = between.some((s) => !s.side && s.gap === gap && s.upper.col === col);
+      for (const side of [1, -1]) {
+        // From the middle of the column out: down from the upper screen, the lowest lane first,
+        // then up from the lower one, the highest lane first.
+        const ends = [
+          ...here.filter((s) => s.upper.col === col && s.side === side).map((s) => ({ step: s.step, end: "upper" as const })),
+          ...here.filter((s) => s.lower.col === col && s.side === -side).map((s) => ({ step: s.step, end: "lower" as const })).reverse(),
+        ];
+        const first = Math.min(straight ? 22 : 10, w / 2 - 6);
+        const apart = ends.length > 1 ? Math.min(20, (w / 2 - 6 - first) / (ends.length - 1)) : 0;
+        ends.forEach(({ step, end }, n) => (out.get(step)![end] = side * (first + n * apart)));
+      }
+    }
+  }
+  return out;
+}
+
 /**
  * A step to the next screen in a row is a short arrow between the two. A step into a branch
- * goes down from the screen it leaves, and one out of a branch goes back up. Any other step
+ * goes down from the screen it leaves, and one out of a branch goes back up, by way of a lane
+ * of its own between the rows when it changes column too (`crossings`). Any other step
  * (back, or past a screen) loops under the layout, each in a lane of its own so the loops do
  * not cross; with more than one row, its lines run in the gaps between screens.
  */
@@ -842,6 +934,10 @@ function Arrows({
   lineChars,
   unzoom,
   label: unit,
+  traced,
+  crossed,
+  rowGaps,
+  crossLane,
 }: {
   edges: Edge[];
   layout: Box[];
@@ -854,6 +950,12 @@ function Arrows({
   unzoom: number;
   /** The size of a pixel of the words, which scale with the view. */
   label: number;
+  /** The screen whose arrows stay while the others dim, if any. */
+  traced: number | null;
+  /** The steps that cross between two rows (`crossings`), the gaps they cross in, and how far apart their lanes are. */
+  crossed: ReadonlyMap<Edge, Crossing>;
+  rowGaps: readonly RowGap[];
+  crossLane: number;
 }) {
   if (layout.length < 2) return null;
   // Arrows that run below a screen leave from under its column, past its states.
@@ -872,96 +974,125 @@ function Arrows({
       {text}
     </text>
   );
+  const drawn = edges.flatMap((edge) => {
+    const { from, to, label, when } = edge;
+    const a = layout[from];
+    const b = layout[to];
+    if (!a || !b) return [];
+    const key = `${from}-${to}`;
+    const kind = route(places, edge);
+    const step = label && labels.flowStep(label);
+    // On one line. Each part is cut on its own, so a long control's words never push out the condition.
+    const text = step && (when ? labels.flowStepWhen(clip(step, 28), clip(when, 28)) : clip(step, 40));
+    const dim = (traced !== null && from !== traced && to !== traced) || undefined;
+    const head = `url(#canvas-flow-head${dim ? "-dim" : ""})`;
+    const draw = (line: ReactNode, said: ReactNode) => [{ key, dim, line, said }];
+    if (kind === "next") {
+      const y = a.y + a.h / 2;
+      // Between two screens there is little room: a long label takes two lines, above the arrow, and its condition goes under it.
+      const wrap = (line: string) => lines(line, lineChars, lineChars < 14 ? 3 : 2);
+      const x = (a.x + a.w + b.x) / 2;
+      return draw(
+        <path d={`M${a.x + a.w + PANEL + 4} ${y}H${b.x - PANEL - 4}`} markerEnd={head} />,
+        step && (
+          <>
+            {wrap(step).reverse().map((line, n) => <g key={n}>{words(line, x, y - (8 + n * 14) * unit)}</g>)}
+            {when && wrap(when).map((line, n) => <g key={n}>{words(line, x, y + (18 + n * 14) * unit)}</g>)}
+          </>
+        ),
+      );
+    }
+    if (kind === "down" || kind === "up") {
+      // Down from the bottom of one screen to the top of the next one's name; up the other way.
+      const down = kind === "down";
+      const upper = down ? a : b;
+      const lower = down ? b : a;
+      const gapEnd = lower.y - HEAD - PANEL;
+      const y1 = down ? a.y + a.sh + PANEL + 4 : gapEnd - 4;
+      const y2 = down ? gapEnd - 6 : b.y + b.sh + PANEL + 6;
+      const cross = crossed.get(edge);
+      const rowGap = rowGaps[lower.row - 1];
+      if (cross && rowGap) {
+        const room = rowGap.height - 2 * PANEL - rowGap.words;
+        const y = gapEnd - rowGap.words - (room - (rowGap.count - 1) * crossLane) / 2 - (cross.lane - 1) * crossLane;
+        const xu = upper.x + upper.w / 2 + cross.upper;
+        const xl = lower.x + lower.w / 2 + cross.lower;
+        const [x1, x2] = down ? [xu, xl] : [xl, xu];
+        const t = Math.sign(x2 - x1) * 8;
+        const v = down ? 8 : -8;
+        return draw(
+          <path d={`M${x1} ${y1}V${y - v}Q${x1} ${y} ${x1 + t} ${y}H${x2 - t}Q${x2} ${y} ${x2} ${y + v}V${y2}`} markerEnd={head} />,
+          text && words(text, (x1 + x2) / 2, y + 4 * unit, "middle", true),
+        );
+      }
+      // Side by side when both go between the same two screens, so they do not lie on each other.
+      const x = a.x + a.w / 2 + (down ? -10 : 10);
+      const mid = rowGap?.words ? gapEnd - CROSS_PAD / 2 - rowGap.words / 2 : (y1 + y2) / 2;
+      // The condition takes a line of its own: on one line the two ran past the screens.
+      const both = [step, when].filter((line): line is string => !!line);
+      return draw(
+        <path d={`M${x} ${y1}V${y2}`} markerEnd={head} />,
+        both.map((line, n) => <g key={n}>{words(clip(line, 40), x + (down ? -8 : 8) * unit, mid + (4 + (n - (both.length - 1) / 2) * 14) * unit, down ? "end" : "start")}</g>),
+      );
+    }
+    if (kind === "over") {
+      // Up from the top of the screen's name, along a lane over the row, and down onto the other.
+      const rise = a.y - HEAD - PANEL - 10 - (laneOf.get(edge) ?? 1) * LANE;
+      const right = b.x > a.x;
+      const x1 = a.x + a.w / 2 + (right ? 12 : -12);
+      const x2 = b.x + b.w / 2 + (right ? -12 : 12);
+      const t = Math.sign(x2 - x1) * 8;
+      return draw(
+        <path
+          d={`M${x1} ${a.y - HEAD - PANEL - 4}V${rise + 8}Q${x1} ${rise} ${x1 + t} ${rise}H${x2 - t}Q${x2} ${rise} ${x2} ${rise + 8}V${b.y - HEAD - PANEL - 6}`}
+          markerEnd={head}
+        />,
+        text && words(text, (x1 + x2) / 2, rise + 4 * unit, "middle", true),
+      );
+    }
+    const dip = bottom + 10 + (laneOf.get(edge) ?? 1) * LANE;
+    const right = b.x > a.x;
+    const x1 = a.x + a.w / 2 + (right ? 12 : -12);
+    const x2 = b.x + b.w / 2 + (right ? -12 : 12);
+    const turn = (from: number, to: number) => Math.sign(to - from) * 8;
+    let d: string;
+    if (oneRow) {
+      d = `M${x1} ${a.y + a.sh + PANEL + 4}V${dip - 8}Q${x1} ${dip} ${x1 + turn(x1, x2)} ${dip}H${x2 - turn(x1, x2)}Q${x2} ${dip} ${x2} ${dip - 8}V${b.y + b.sh + PANEL + 6}`;
+    } else {
+      // Out from under the screen, along the gap beside it, so the line passes no screen below.
+      const g1 = right ? a.x + a.w + gap / 2 : a.x - gap / 2;
+      const g2 = right ? b.x - gap / 2 : b.x + b.w + gap / 2;
+      const yA = a.y + a.sh + PANEL + 16;
+      const yB = b.y + b.sh + PANEL + 16;
+      d = `M${x1} ${a.y + a.sh + PANEL + 4}V${yA}H${g1}V${dip}H${g2}V${yB}H${x2}V${b.y + b.sh + PANEL + 6}`;
+    }
+    return draw(
+      <path d={d} markerEnd={head} />,
+      // On the line, with the canvas color behind the words, so the line does not cross them.
+      text && words(text, (x1 + x2) / 2, dip + 4 * unit, "middle", true),
+    );
+  });
   return (
     <svg className="canvas-flow-arrows" aria-hidden="true">
       <defs>
-        <marker id="canvas-flow-head" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth={7 * unzoom} markerHeight={7 * unzoom} orient="auto-start-reverse">
-          <path d="M1 1l8 4l-8 4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-        </marker>
+        {/* Two heads: a head has the color of its own place in the page, not of the line it is on. */}
+        {[undefined, true].map((dim) => (
+          <marker key={String(dim)} id={dim ? "canvas-flow-head-dim" : "canvas-flow-head"} data-dim={dim} viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth={7 * unzoom} markerHeight={7 * unzoom} orient="auto-start-reverse">
+            <path d="M1 1l8 4l-8 4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+          </marker>
+        ))}
       </defs>
-      {edges.map((edge) => {
-        const { from, to, label } = edge;
-        const a = layout[from];
-        const b = layout[to];
-        if (!a || !b) return null;
-        const key = `${from}-${to}`;
-        const kind = route(places, edge);
-        const text = label && labels.flowStep(label);
-        if (kind === "next") {
-          const y = a.y + a.h / 2;
-          return (
-            <g key={key}>
-              <path d={`M${a.x + a.w + PANEL + 4} ${y}H${b.x - PANEL - 4}`} markerEnd="url(#canvas-flow-head)" />
-              {/* Between two screens there is little room: a long label takes two lines, above the arrow. */}
-              {text &&
-                lines(text, lineChars, lineChars < 14 ? 3 : 2)
-                  .reverse()
-                  .map((line, n) => <g key={n}>{words(line, (a.x + a.w + b.x) / 2, y - (8 + n * 14) * unit)}</g>)}
-            </g>
-          );
-        }
-        if (kind === "down" || kind === "up") {
-          // Down from the bottom of one screen to the top of the next one's name; up the other way.
-          // Side by side when both go between the same two columns, so they do not lie on each other.
-          const down = kind === "down";
-          const shift = a.col === b.col ? (down ? -10 : 10) : 0;
-          const x1 = a.x + a.w / 2 + shift;
-          const x2 = b.x + b.w / 2 + shift;
-          const y1 = down ? a.y + a.sh + PANEL + 4 : a.y - HEAD - PANEL - 4;
-          const y2 = down ? b.y - HEAD - PANEL - 6 : b.y + b.sh + PANEL + 6;
-          const mid = (y1 + y2) / 2;
-          const d = x1 === x2 ? `M${x1} ${y1}V${y2}` : `M${x1} ${y1}V${mid}H${x2}V${y2}`;
-          return (
-            <g key={key}>
-              <path d={d} markerEnd="url(#canvas-flow-head)" />
-              {text &&
-                (x1 === x2
-                  ? words(clip(text, 40), x1 + (down ? -8 : 8) * unit, mid + 4 * unit, down ? "end" : "start")
-                  : words(clip(text, 40), (x1 + x2) / 2, mid - 6 * unit))}
-            </g>
-          );
-        }
-        if (kind === "over") {
-          // Up from the top of the screen's name, along a lane over the row, and down onto the other.
-          const rise = a.y - HEAD - PANEL - 10 - (laneOf.get(edge) ?? 1) * LANE;
-          const right = b.x > a.x;
-          const x1 = a.x + a.w / 2 + (right ? 12 : -12);
-          const x2 = b.x + b.w / 2 + (right ? -12 : 12);
-          const t = Math.sign(x2 - x1) * 8;
-          return (
-            <g key={key}>
-              <path
-                d={`M${x1} ${a.y - HEAD - PANEL - 4}V${rise + 8}Q${x1} ${rise} ${x1 + t} ${rise}H${x2 - t}Q${x2} ${rise} ${x2} ${rise + 8}V${b.y - HEAD - PANEL - 6}`}
-                markerEnd="url(#canvas-flow-head)"
-              />
-              {text && words(clip(text, 40), (x1 + x2) / 2, rise + 4 * unit, "middle", true)}
-            </g>
-          );
-        }
-        const dip = bottom + 10 + (laneOf.get(edge) ?? 1) * LANE;
-        const right = b.x > a.x;
-        const x1 = a.x + a.w / 2 + (right ? 12 : -12);
-        const x2 = b.x + b.w / 2 + (right ? -12 : 12);
-        const turn = (from: number, to: number) => Math.sign(to - from) * 8;
-        let d: string;
-        if (oneRow) {
-          d = `M${x1} ${a.y + a.sh + PANEL + 4}V${dip - 8}Q${x1} ${dip} ${x1 + turn(x1, x2)} ${dip}H${x2 - turn(x1, x2)}Q${x2} ${dip} ${x2} ${dip - 8}V${b.y + b.sh + PANEL + 6}`;
-        } else {
-          // Out from under the screen, along the gap beside it, so the line passes no screen below.
-          const g1 = right ? a.x + a.w + gap / 2 : a.x - gap / 2;
-          const g2 = right ? b.x - gap / 2 : b.x + b.w + gap / 2;
-          const yA = a.y + a.sh + PANEL + 16;
-          const yB = b.y + b.sh + PANEL + 16;
-          d = `M${x1} ${a.y + a.sh + PANEL + 4}V${yA}H${g1}V${dip}H${g2}V${yB}H${x2}V${b.y + b.sh + PANEL + 6}`;
-        }
-        return (
-          <g key={key}>
-            <path d={d} markerEnd="url(#canvas-flow-head)" />
-            {/* On the line, with the canvas color behind the words, so the line does not cross them. */}
-            {text && words(clip(text, 40), (x1 + x2) / 2, dip + 4 * unit, "middle", true)}
-          </g>
-        );
-      })}
+      {/* The lines first, then all the words: where a line must pass another's words, it goes behind them. */}
+      {drawn.map(({ key, dim, line }) => (
+        <g key={key} data-dim={dim}>
+          {line}
+        </g>
+      ))}
+      {drawn.map(({ key, dim, said }) => said && (
+        <g key={key} data-dim={dim}>
+          {said}
+        </g>
+      ))}
     </svg>
   );
 }

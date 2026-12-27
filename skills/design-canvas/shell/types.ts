@@ -61,8 +61,11 @@ export type CanvasItem = {
    * until someone presses it; named here, its arrow is there from the start, and the layout does
    * not change after a first try. The item's own screen is listed by its `path`, or by "".
    * `{ "/checkout": { Pay: "/done" }, "/upload": { "Start review": "/contracts/1" } }`
+   * A control that leads to more than one screen lists each by its condition, in a word or two;
+   * "" is the usual outcome, which needs no words on its arrow.
+   * `{ "/checkout": { Pay: { "": "/done", "card declined": "/failed" } } }`
    */
-  steps?: Record<string, Record<string, string>>;
+  steps?: Record<string, Record<string, string | Record<string, string>>>;
   /**
    * The id of the item this one is a new version of. The canvas places it in
    * the row under that item, after the versions already made from it (lineage.ts),
