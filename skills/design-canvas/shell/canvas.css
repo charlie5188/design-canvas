@@ -2768,20 +2768,25 @@ button.canvas-share-fold:focus-visible {
   color: var(--canvas-subtle-color);
 }
 .canvas-flow-arrows text {
-  fill: var(--canvas-subtle-color);
+  fill: currentColor;
   font-size: calc(12px * var(--flow-label, 1));
   text-anchor: middle;
 }
-/* A halo in the canvas color, so a loop's line does not run through its words. */
+/* A halo in the canvas color, so a line does not run through its words: wide enough to close
+   the space around a quotation mark, where bits of the line showed like dashes. */
 .canvas-flow-arrows .canvas-flow-on-line {
   paint-order: stroke;
   stroke: var(--canvas-bg-color);
-  stroke-width: calc(6px * var(--flow-label, 1));
+  stroke-width: calc(10px * var(--flow-label, 1));
   stroke-linejoin: round;
 }
-/* A step the state shown has no control for. */
-.canvas-flow-arrows [data-absent] {
-  opacity: 0.3;
+/* The pointer is on a screen this step neither leaves nor leads to. A paler color, not opacity:
+   see-through, a dimmed line would show through the halo of its own words. */
+.canvas-flow-arrows > g {
+  transition: color var(--canvas-fast) var(--canvas-ease);
+}
+.canvas-flow-arrows [data-dim] {
+  color: color-mix(in srgb, var(--canvas-subtle-color) 25%, var(--canvas-bg-color));
 }
 .canvas-flow-arrows path {
   fill: none;
@@ -3018,6 +3023,7 @@ button.canvas-share-fold:focus-visible {
     animation: none;
   }
   .canvas-item-screens,
+  .canvas-flow-arrows > g,
   .canvas-flow-box {
     transition: none;
   }

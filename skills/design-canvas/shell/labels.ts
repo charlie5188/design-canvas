@@ -127,7 +127,9 @@ export const labels = {
     // has more than one screen, so this request is how people find that a flow can be asked for.
     { label: "Flow", text: "Add the other screens of its flow." },
     { label: "Phone", text: "Show this at phone width." },
-    { label: "States", text: "Add its empty, loading, and error states." },
+    // "Any others the code has": the agent reads the code for the states the screen really has
+    // (SKILL.md, "When the person asks for states"), so the three named are examples, not the list.
+    { label: "States", text: "Add its states: empty, loading, error, and any others the code has." },
     { label: "Languages", text: "Show this in the other languages the app has." },
   ],
   quickAsksLabel: "Quick requests",
@@ -140,7 +142,7 @@ export const labels = {
     { label: "Combine", text: "Combine these into one new version, with the best of each." },
     { label: "Flow", text: "Add the other screens of each one's flow." },
     { label: "Phone", text: "Show each of these at phone width." },
-    { label: "States", text: "Add empty, loading, and error states to each of these." },
+    { label: "States", text: "Add the states of each of these: empty, loading, error, and any others the code has." },
     { label: "Languages", text: "Show each of these in the other languages the app has." },
   ],
   /** The Ask button over a selection of items: the tool's own words, since it stands alone there. */
@@ -184,6 +186,8 @@ export const labels = {
   flowRef: (name: string, paths: string[]) => `${name} › the whole flow (${paths.join(" → ")})`,
   /** The words on an arrow: what makes that step. */
   flowStep: (words: string) => `click "${words}"`,
+  /** An arrow's words on one line, with the condition its control leads to that screen on. */
+  flowStepWhen: (step: string, when: string) => `${step}, ${when}`,
   restart: (name: string) => `Restart ${name}`,
   restartHint: "Restart",
   startHere: (name: string) => `Start ${name} here`,

@@ -3105,7 +3105,7 @@ test("an item's actions sit at its top right: Ask with quick requests, Pick, and
     const quick = note.getByRole('group', { name: 'Quick requests' })
     await expect(quick.getByRole('button')).toHaveText(['Flow', 'Phone', 'States', 'Languages'])
     await quick.getByRole('button', { name: 'States' }).click()
-    await expect(note.getByRole('textbox')).toHaveValue('Add its empty, loading, and error states.')
+    await expect(note.getByRole('textbox')).toHaveValue('Add its states: empty, loading, error, and any others the code has.')
     await expect(note.getByRole('textbox')).toBeFocused()
     // With words in the note the quick requests are gone; the words can be changed like any others.
     await expect(quick).toHaveCount(0)
@@ -3115,7 +3115,7 @@ test("an item's actions sit at its top right: Ask with quick requests, Pick, and
     // A second press opens the note that waits; it does not add another.
     await item.locator('.canvas-preview').hover()
     await ask.click()
-    await expect(note.getByRole('textbox')).toHaveValue('Add its empty, loading, and error states.')
+    await expect(note.getByRole('textbox')).toHaveValue('Add its states: empty, loading, error, and any others the code has.')
     await page.keyboard.press('Escape')
     await expect(item.locator('.canvas-pin')).toHaveCount(1)
     // More holds what is used seldom. It opens on a press and closes on Escape or a press outside.
@@ -4973,6 +4973,154 @@ export const Done = () => <Screen title="Done" />;
     await expect(view.locator('.canvas-flow-arrows > g').filter({ hasText: '"Start' }).filter({ hasText: 'review"' })).toHaveCount(1)
     await expect(view.locator('.canvas-flow-screen[data-row="1"]')).toHaveCount(0)
     await expect(view.locator('.canvas-flow-arrows > g').filter({ hasText: 'Help' })).toHaveCount(0)
+    expect(errors).toEqual([])
+  } finally {
+    writeFileSync(EXAMPLE, example)
+    await restoreRegistry(page, original)
+  }
+})
+
+test('a control that leads to two screens has an arrow to each with its condition, and a screen under the pointer keeps only its own arrows', async ({ page }) => {
+  const original = readFileSync(REGISTRY, 'utf8')
+  const example = readFileSync(EXAMPLE, 'utf8')
+  try {
+    const errors = collectErrors(page)
+    writeFileSync(
+      EXAMPLE,
+      `const Screen = ({ title, children }: { title: string; children?: React.ReactNode }) => <div style={{ padding: 16 }}><h2>{title}</h2>{children}</div>;
+export const Example = () => <Screen title="Plans"><button type="button">Continue</button></Screen>;
+export const Checkout = () => <Screen title="Checkout"><button type="button">Pay</button></Screen>;
+export const Done = () => <Screen title="Done" />;
+export const Failed = () => <Screen title="Failed"><a href="/checkout">Try again</a></Screen>;
+`,
+    )
+    writeFileSync(
+      REGISTRY,
+      original
+        .replace('import { Example } from "./items/Example";', 'import { Checkout, Done, Example, Failed } from "./items/Example";')
+        .replace(
+          'component: Example,',
+          `component: Example,
+    path: "/plans",
+    screens: { "/checkout": Checkout, "/done": Done, "/failed": Failed },
+    states: { "/checkout": { Empty: Failed } },
+    steps: {
+      "/plans": { Continue: { "signed in": "/checkout", "signed out": "/sign-in" } },
+      "/checkout": { Pay: { "": "/done", "card declined": "/failed", expired: "/failed" } },
+    },`,
+        ),
+    )
+    await expect.poll(async () => (await (await page.request.get('/registry.tsx')).text()).includes('card declined'), { timeout: 15_000 }).toBe(true)
+    await expect.poll(async () => (await (await page.request.get('/items/Example.tsx')).text()).includes('Failed'), { timeout: 15_000 }).toBe(true)
+    await page.goto('/')
+    await page.getByRole('button', { name: 'Show the 4 screens and 1 state of Example · replace me' }).click()
+    const view = page.getByRole('dialog', { name: 'Screens of Example · replace me' })
+    const lines = view.locator('.canvas-flow-arrows > g > path')
+    const arrows = view.locator('.canvas-flow-arrows > g')
+    const screen = (path: string) => view.locator('.canvas-flow-screen:not([data-state])').filter({ has: page.getByText(path, { exact: true }) })
+    // Pay has two arrows, told apart by the condition; the usual outcome has none. Two conditions
+    // for one screen share its arrow, and a condition for a screen the item does not have is left out.
+    await expect(lines).toHaveCount(4)
+    await expect(arrows.filter({ hasText: 'click "Pay"' })).toHaveCount(2)
+    const declined = arrows.filter({ hasText: 'card declined / expired' })
+    await expect(declined).toHaveCount(1)
+    await expect(arrows.filter({ hasText: 'signed in' })).toHaveCount(1)
+    await expect(arrows.filter({ hasText: 'signed out' })).toHaveCount(0)
+    // The branch is laid out from the step's condition, with no link in the screen for it.
+    await expect(screen('/done')).toHaveAttribute('data-row', '0')
+    await expect(screen('/failed')).toHaveAttribute('data-row', '1')
+
+    // Nothing is dimmed until the pointer is on a screen.
+    const dimmed = view.locator('.canvas-flow-arrows > g[data-dim] > path')
+    await expect(dimmed).toHaveCount(0)
+    await screen('/done').hover()
+    await expect(dimmed).toHaveCount(3)
+    await expect(declined).toHaveAttribute('data-dim', 'true')
+    // Checkout has every arrow of this flow, and so does its state under it.
+    await screen('/checkout').hover()
+    await expect(dimmed).toHaveCount(0)
+    await screen('/failed').hover()
+    await expect(dimmed).toHaveCount(2)
+    await view.locator('.canvas-flow-screen[data-state="Empty"]').hover()
+    await expect(dimmed).toHaveCount(0)
+    // After a press brings one screen close, the pointer on another still has that one's arrows.
+    await screen('/done').getByRole('button', { name: 'Zoom to /done' }).click()
+    await expect(dimmed).toHaveCount(3)
+    await page.keyboard.press('1')
+    await screen('/failed').hover()
+    await page.mouse.down()
+    await page.mouse.up()
+    await expect(dimmed).toHaveCount(2)
+    expect(errors).toEqual([])
+  } finally {
+    writeFileSync(EXAMPLE, example)
+    await restoreRegistry(page, original)
+  }
+})
+
+test('steps that cross between two rows of the flow keep to lanes of their own: no words or lines lie on each other', async ({ page }) => {
+  const original = readFileSync(REGISTRY, 'utf8')
+  const example = readFileSync(EXAMPLE, 'utf8')
+  try {
+    const errors = collectErrors(page)
+    writeFileSync(
+      EXAMPLE,
+      `const Screen = ({ title, children }: { title: string; children?: React.ReactNode }) => <div style={{ padding: 16 }}><h2>{title}</h2>{children}</div>;
+export const Example = () => <Screen title="Plan"><a href="/checkout">Continue</a></Screen>;
+export const Checkout = () => <Screen title="Checkout"><button type="button">Pay</button></Screen>;
+export const Done = () => <Screen title="Done" />;
+export const Verify = () => <Screen title="Verify"><button type="button">Confirm</button> <a href="/checkout">Go back</a></Screen>;
+export const Declined = () => <Screen title="Declined"><a href="/checkout">Try another card</a></Screen>;
+export const Review = () => <Screen title="Review"><a href="/plan">Choose another plan</a></Screen>;
+`,
+    )
+    writeFileSync(
+      REGISTRY,
+      original
+        .replace('import { Example } from "./items/Example";', 'import { Checkout, Declined, Done, Example, Review, Verify } from "./items/Example";')
+        .replace(
+          'component: Example,',
+          `component: Example,
+    path: "/plan",
+    screens: { "/checkout": Checkout, "/done": Done, "/verify": Verify, "/declined": Declined, "/review": Review },
+    steps: {
+      "/checkout": { Pay: { "": "/done", "bank asks to confirm": "/verify", "card declined": "/declined", "over the limit": "/review" } },
+      "/verify": { Confirm: "/done" },
+    },`,
+        ),
+    )
+    await expect.poll(async () => (await (await page.request.get('/registry.tsx')).text()).includes('over the limit'), { timeout: 15_000 }).toBe(true)
+    await expect.poll(async () => (await (await page.request.get('/items/Example.tsx')).text()).includes('Review'), { timeout: 15_000 }).toBe(true)
+    await page.goto('/')
+    await page.getByRole('button', { name: 'Show the 6 screens of Example · replace me' }).click()
+    const view = page.getByRole('dialog', { name: 'Screens of Example · replace me' })
+    await expect(view.locator('.canvas-flow-screen[data-row="1"]')).toHaveCount(3)
+    await expect(view.locator('.canvas-flow-arrows > g > path')).toHaveCount(9)
+    const clashes = await view.locator('.canvas-flow-arrows').evaluate((svg) => {
+      const found: string[] = []
+      const texts = [...svg.querySelectorAll('text')].map((text) => ({ name: text.textContent, box: text.getBoundingClientRect() }))
+      texts.forEach((a, i) =>
+        texts.slice(i + 1).forEach((b) => {
+          const over = Math.min(a.box.right, b.box.right) - Math.max(a.box.left, b.box.left)
+          const down = Math.min(a.box.bottom, b.box.bottom) - Math.max(a.box.top, b.box.top)
+          // Lines of text touch: a text's box is taller than its letters.
+          if (over > 1 && down > 4) found.push(`${a.name} / ${b.name}`)
+        }),
+      )
+      // Two lines lie on each other when they share more than a crossing: several points of one on the other.
+      const paths = [...svg.querySelectorAll<SVGPathElement>(':scope > g > path')].map((path) => {
+        const length = path.getTotalLength()
+        return Array.from({ length: Math.floor(length / 4) }, (_, n) => path.getPointAtLength(n * 4))
+      })
+      paths.forEach((a, i) =>
+        paths.slice(i + 1).forEach((b, j) => {
+          const shared = a.filter((p) => b.some((q) => Math.hypot(p.x - q.x, p.y - q.y) < 3)).length
+          if (shared > 4) found.push(`line ${i} / line ${i + 1 + j}`)
+        }),
+      )
+      return found
+    })
+    expect(clashes).toEqual([])
     expect(errors).toEqual([])
   } finally {
     writeFileSync(EXAMPLE, example)
